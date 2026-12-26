@@ -1092,6 +1092,41 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::Dir(path, r) => {
+                if st.files.path.eq_ignore_ascii_case(&path) {
+                    st.files.loading = false;
+                    match r {
+                        Ok(v) => {
+                            st.files.items = v;
+                            st.files.error = None;
+                        }
+                        Err(e) => {
+                            st.files.items.clear();
+                            st.files.error = Some(e);
+                        }
+                    }
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Places(places, drives) => {
+                st.files.places = places;
+                st.files.drives = drives;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::FsDone(r) => match r {
+                Ok(()) => {
+                    if st.files.clip.as_ref().is_some_and(|c| c.cut) {
+                        st.files.clip = None;
+                    }
+                    if let Some(d) = &st.files.details {
+                        if !std::path::Path::new(&d.path).exists() {
+                            st.files.details = None;
+                        }
+                    }
+                    self.reload_files();
+                }
+                Err(e) => self.say(tr("That did not work"), &e),
+            },
         }
     }
 
@@ -1605,6 +1640,30 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+            }
+            What::Files => {
+                self.st.drafts.insert(Field::FileSearch, TextBox::default());
+                if self.st.files.path.is_empty() {
+                    let home = os::files::known("home").unwrap_or_else(|| "C:\\".into());
+                    self.st.files.path = home.clone();
+                    self.st.files.loading = true;
+                    jobs::list_dir(&self.link, home);
+                } else {
+                    self.reload_files();
+                }
+                jobs::places(&self.link);
+            }
+            What::System(p) => {
+                self.st.winset = os::system::settings();
+                self.st.about = os::files::about();
+                self.st.drafts.insert(Field::SysSearch, TextBox::default());
+                self.st.drafts.insert(Field::Name, TextBox::new(&self.st.cfg.general.name));
+                self.st.autostart = crate::install::autostart();
+                self.st.mode = power::mode();
+                self.st.plans = power::plans();
+                if matches!(p, SysPage::Apps) {
+                    self.refresh_apps();
+                }
             }
             _ => {}
         }

@@ -144,6 +144,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub files: FilesCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -288,6 +289,14 @@ pub struct Alerts {
 pub struct Games {
     pub step_aside: bool,
     pub exes: Vec<String>,
+}
+
+/// What the file panel remembers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesCfg {
+    /// Folders in the quick access list, full paths.
+    pub pins: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -449,6 +458,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            files: section(&t, "files"),
         };
         c.repair();
         c
@@ -471,6 +481,8 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        let mut seen = std::collections::HashSet::new();
+        self.files.pins.retain(|p| !p.is_empty() && seen.insert(p.to_lowercase()));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }

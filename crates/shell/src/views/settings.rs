@@ -214,12 +214,7 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
             accent(l);
-            l.toggle(
-                tr("Colour all windows"),
-                tr("Title bars, Explorer and Settings follow the theme of Smooth"),
-                cfg.look.all_windows,
-                |c| c.look.all_windows ^= true,
-            );
+            l.toggle(tr("Colour all windows"), tr("Title bars, Explorer and Settings follow the theme of Smooth"), cfg.look.all_windows, |c| c.look.all_windows ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -363,7 +358,17 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"], ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]));
+                    let sub = format!(
+                        "{} {}",
+                        tr("Found:"),
+                        plural(
+                            n as u64,
+                            "account with limits",
+                            "accounts with limits",
+                            ["konto z limitami", "konta z limitami", "kont z limitami"],
+                            ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]
+                        )
+                    );
                     l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
                 }
                 None => {
@@ -380,7 +385,13 @@ fn rows(l: &mut List, p: Page) {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
                     Some(0) => tr("No limits in there").to_string(),
-                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"], ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]),
+                    Some(n) => plural(
+                        *n as u64,
+                        "account with limits",
+                        "accounts with limits",
+                        ["konto z limitami", "konta z limitami", "kont z limitami"],
+                        ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"],
+                    ),
                     None => String::new(),
                 };
                 let gone = s.clone();

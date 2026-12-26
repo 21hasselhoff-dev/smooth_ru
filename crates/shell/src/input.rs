@@ -570,6 +570,30 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::MouseSpeed => {
+                let speed = (1.0 + 19.0 * v).round().clamp(1.0, 20.0) as u32;
+                smooth_platform::system::set_mouse_speed(speed);
+                self.st.winset.mouse_speed = speed;
+                self.dirty |= topic::VIEW;
+            }
+            Slide::DoubleClick => {
+                let ms = (200.0 + 700.0 * v).round().clamp(200.0, 900.0) as u32;
+                smooth_platform::system::set_double_click(ms);
+                self.st.winset.double_click = ms;
+                self.dirty |= topic::VIEW;
+            }
+            Slide::RepeatDelay => {
+                let d = (3.0 * v).round().clamp(0.0, 3.0) as u32;
+                smooth_platform::system::set_repeat_delay(d);
+                self.st.winset.repeat_delay = d;
+                self.dirty |= topic::VIEW;
+            }
+            Slide::RepeatSpeed => {
+                let s = (31.0 * v).round().clamp(0.0, 31.0) as u32;
+                smooth_platform::system::set_repeat_speed(s);
+                self.st.winset.repeat_speed = s;
+                self.dirty |= topic::VIEW;
+            }
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -674,6 +698,8 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Files if self.st.files.editing.is_none() => Some(Field::FileSearch),
+            What::System(SysPage::Home | SysPage::Apps) => Some(Field::SysSearch),
             _ => None,
         }
     }
@@ -756,6 +782,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::FileSearch | Field::SysSearch => self.dirty |= topic::VIEW,
             _ => {}
         }
     }
@@ -774,11 +801,12 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::FileSearch | Field::SysSearch) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
                     }
+                    Some(Field::FileName) => self.act(Act::FileCancel, self.keyboard()),
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
                         self.forget_password();

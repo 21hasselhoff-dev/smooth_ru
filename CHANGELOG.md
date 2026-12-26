@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.0
+
+### New
+
+- A file manager inside Smooth, in the style of liquid glass: navigation, breadcrumbs, back and forward, quick access, drives, search, sorting, list and grid views, copy, move, rename, delete to the Recycle Bin, new folders, and file properties.
+- Windows settings inside Smooth: categories, search, real switches for dark mode, transparency, animations, hidden and system files, extensions, mouse and keyboard speeds. Changes apply to Windows at once.
+- Folders can be opened from Smooth instead of Explorer: search and the Start menu open them in the Files panel. Windows settings buttons in Start, Quick settings and Home open the new panel.
+
+### Changed
+
+- The shell uses the MSVC toolchain for building; the GNU toolchain is not used.
+
 ## 0.5.5
 
 ### New

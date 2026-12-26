@@ -10,6 +10,7 @@ use smooth_core::config::{Agents, Config, Island, Lang};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
+use smooth_core::files::Item;
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
@@ -35,7 +36,13 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_lang(if has("ru") { Lang::Ru } else if has("pl") { Lang::Pl } else { Lang::En });
+        smooth_core::i18n::set_lang(if has("ru") {
+            Lang::Ru
+        } else if has("pl") {
+            Lang::Pl
+        } else {
+            Lang::En
+        });
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
@@ -80,6 +87,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
+    let syspage = |s: &str| SysPage::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
@@ -196,6 +204,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "files" => {
+            st.files.grid = false;
+            What::Files
+        }
+        "files-grid" => {
+            st.files.grid = true;
+            What::Files
+        }
+        "system" => What::System(SysPage::Home),
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -205,6 +222,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("system", p)) => What::System(syspage(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
@@ -665,5 +683,17 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
+    st.files.path = r"C:\Users\Ada\Documents".into();
+    st.files.places = vec![
+        (tr("Home folder").into(), st.files.path.clone()),
+        (tr("Desktop").into(), r"C:\Users\Ada\Desktop".into()),
+        (tr("Documents").into(), st.files.path.clone()),
+        (tr("Downloads").into(), r"C:\Users\Ada\Downloads".into()),
+    ];
+    st.files.drives = os::files::drives();
+    let p = |name: &str, folder: bool, size: u64| Item { name: name.into(), path: format!(r"C:\Users\Ada\Documents\{name}"), folder, size, modified: 1_747_000_000, hidden: false };
+    st.files.items = vec![p("Projects", true, 0), p("Notes.txt", false, 12_400), p("report.pdf", false, 2_100_000), p("picture.png", false, 840_000)];
+    st.winset = os::system::settings();
+    st.about = os::files::about();
     st
 }

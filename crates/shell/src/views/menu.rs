@@ -82,7 +82,30 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
-            vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
+            let folder = std::path::Path::new(path).is_dir();
+            let at = if folder { Some(path.clone()) } else { smooth_core::files::parent(path) };
+            let show = match at {
+                Some(p) => Act::Browse(p),
+                None => Act::Reveal(path.clone()),
+            };
+            vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), show), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
+        }
+        Menu::FileEntry(path) => {
+            let folder = std::path::Path::new(path).is_dir();
+            let mut v = vec![i(if folder { g::FOLDER } else { g::WINDOW }, tr("Open"), Act::FileOpen(path.clone()))];
+            v.push(None);
+            v.push(i(g::COPY, tr("Copy"), Act::FileCopy(path.clone())));
+            v.push(i(g::PASTE, tr("Cut"), Act::FileCut(path.clone())));
+            v.push(i(g::EDIT, tr("Rename"), Act::FileRename(path.clone())));
+            if folder {
+                let pinned = st.cfg.files.pins.iter().any(|p| p.eq_ignore_ascii_case(path));
+                v.push(i(if pinned { g::UNPIN } else { g::PIN }, if pinned { tr("Remove from quick access") } else { tr("Pin to quick access") }, Act::FilePin(path.clone())));
+            }
+            v.push(i(g::INFO, tr("Properties"), Act::FileDetails(path.clone())));
+            v.push(None);
+            v.push(i(g::COPY, tr("Copy the path"), Act::Copy(path.clone())));
+            v.push(bad(g::DELETE, tr("Delete"), Act::FileDelete(path.clone())));
+            v
         }
         Menu::Bar => {
             let mut v = vec![];

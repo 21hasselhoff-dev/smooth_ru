@@ -170,7 +170,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
             tr("Network"),
             name,
             n.online,
-            if w.is_some() { Act::Open(What::Quick(Quick::Wifi)) } else { Act::Url("ms-settings:network".into()) },
+            if w.is_some() { Act::Open(What::Quick(Quick::Wifi)) } else { Act::Open(What::System(SysPage::Network)) },
             w.map(|_| Act::Open(What::Quick(Quick::Wifi))),
         ),
     }
@@ -267,7 +267,7 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
-        (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
+        (g::ACCESS, tr("Accessibility"), None, Act::Open(What::System(SysPage::Accessibility))),
     ];
     let mut it = tiles.into_iter();
     for _ in 0..2 {
@@ -285,13 +285,13 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     let on = st.net.wifi.unwrap_or(false);
     head(ui, &mut a, "Wi-Fi", st.net.wifi.map(|on| (on, Act::Wifi(!on))));
     let foot = a.cut_bottom(36.0);
-    ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
+    ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Open(What::System(SysPage::Network)));
     a.cut_bottom(10.0);
     if !on {
         ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
     } else if st.net.blocked {
         ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
-        ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
+        ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::System(SysPage::Privacy)));
     } else if st.net.networks.is_empty() {
         ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
     } else {
@@ -350,7 +350,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
         choice(ui, r, &p.name, p.active, Act::Plan(p.id));
     }
     a.cut_top(8.0);
-    ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
+    ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Open(What::System(SysPage::System)));
 }
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {

@@ -6,6 +6,7 @@ use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::files::{History, Item, Sort as FileSort};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -45,6 +46,10 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// The file panel: folders, files and what can be done with them.
+    Files,
+    /// Settings of Windows, and of Smooth, in one place.
+    System(SysPage),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +74,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// A file or folder of the file panel.
+    FileEntry(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +94,48 @@ pub enum Page {
 }
 impl Page {
     pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+}
+
+/// Sections of the settings of Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SysPage {
+    Home,
+    Personalisation,
+    System,
+    Explorer,
+    Devices,
+    Network,
+    Apps,
+    Accounts,
+    Language,
+    Accessibility,
+    Privacy,
+}
+impl SysPage {
+    pub const ALL: [SysPage; 11] = [
+        SysPage::Home,
+        SysPage::Personalisation,
+        SysPage::System,
+        SysPage::Explorer,
+        SysPage::Devices,
+        SysPage::Network,
+        SysPage::Apps,
+        SysPage::Accounts,
+        SysPage::Language,
+        SysPage::Accessibility,
+        SysPage::Privacy,
+    ];
+}
+
+/// A switch of Windows that can be changed without administrator rights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WinSet {
+    Dark,
+    Transparency,
+    Animations,
+    HiddenFiles,
+    SystemFiles,
+    Extensions,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,6 +163,12 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// A name being typed for a new folder or a rename.
+    FileName,
+    /// The filter of the file panel.
+    FileSearch,
+    /// The search of the settings of Windows.
+    SysSearch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +179,44 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// 1 (slowest) to 20 (fastest).
+    MouseSpeed,
+    /// 200 to 900 milliseconds.
+    DoubleClick,
+    /// 0 to 3.
+    RepeatDelay,
+    /// 0 to 31.
+    RepeatSpeed,
+}
+
+/// What the file panel remembers and what is open in it.
+#[derive(Clone, Debug, Default)]
+pub struct FileClip {
+    pub cut: bool,
+    pub paths: Vec<String>,
+}
+/// A name being typed: a new folder in `path`, or a new name for the thing at `path`.
+#[derive(Clone, Debug, Default)]
+pub struct FileEdit {
+    pub create: bool,
+    pub path: String,
+}
+#[derive(Clone, Debug, Default)]
+pub struct FileState {
+    pub path: String,
+    pub items: Vec<Item>,
+    pub sort: FileSort,
+    pub asc: bool,
+    pub grid: bool,
+    pub history: History,
+    pub clip: Option<FileClip>,
+    pub details: Option<Item>,
+    pub editing: Option<FileEdit>,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// The usual folders of Windows: our name for each and its path.
+    pub places: Vec<(String, String)>,
+    pub drives: Vec<os::files::Drive>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +315,28 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+
+    // The file panel.
+    Browse(String),
+    FileBack,
+    FileForward,
+    FileUp,
+    FileSort(FileSort),
+    FileView,
+    FileRefresh,
+    FileNew,
+    FileOpen(String),
+    FileDetails(String),
+    FilePin(String),
+    FileCopy(String),
+    FileCut(String),
+    FilePaste,
+    FileRename(String),
+    FileDelete(String),
+    FileCancel,
+
+    // Settings of Windows.
+    Win(WinSet),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -428,6 +543,10 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub files: FileState,
+    /// What Windows is set to now, as the settings of Windows show it.
+    pub winset: os::system::WindowsSettings,
+    pub about: os::files::About,
 }
 
 impl State {
@@ -511,6 +630,9 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            files: FileState { asc: true, ..Default::default() },
+            winset: os::system::settings(),
+            about: os::files::about(),
         }
     }
     pub fn today(&self) -> Date {
