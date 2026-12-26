@@ -232,6 +232,16 @@ pub struct App {
     /// The flight of a minimising or restoring window, from the event hook to the end of the way.
     /// `None` when nothing flies. `dir`: into the app's cell, or out of it.
     pub flighting: Option<Flighting>,
+    /// Monitors currently expanded out of Peek (showing the full bar).
+    pub peek_expanded: Vec<isize>,
+    /// (monitor, when) the pointer entered the bottom edge, for the hover delay.
+    pub peek_hover_since: Option<(isize, Instant)>,
+    /// When the expanded bar started waiting to collapse, for the exit delay.
+    pub peek_exit_since: Option<Instant>,
+    /// Whether Auto mode has idled into Peek.
+    pub peek_auto_idle: bool,
+    /// When the last interaction happened, for the idle delay.
+    pub peek_idle_since: Option<Instant>,
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
@@ -327,6 +337,11 @@ impl App {
             taking: None,
             reveal: false,
             flighting: None,
+            peek_expanded: vec![],
+            peek_hover_since: None,
+            peek_exit_since: None,
+            peek_auto_idle: false,
+            peek_idle_since: None,
             apps_at: None,
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
@@ -1557,9 +1572,109 @@ impl App {
             }
         }
         self.covered = covered;
+        self.peek_tick();
+        if self.st.cfg.bar.peek != smooth_core::config::PeekMode::Normal {
+            self.after(Tick::Look, 150);
+        }
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
+
+    /// Drive the Peek state machine: hover delays, exit delays, auto-idle. Runs as part of `look_around`.
+    fn peek_tick(&mut self) {
+        use smooth_core::config::PeekMode;
+        let mode = self.st.cfg.bar.peek;
+        if mode == PeekMode::Normal {
+            self.peek_expanded.clear();
+            self.peek_hover_since = None;
+            self.peek_exit_since = None;
+            self.peek_auto_idle = false;
+            self.peek_idle_since = None;
+            return;
+        }
+        let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+        // Auto idle tracking.
+        if mode == PeekMode::Auto {
+            if busy || self.hover.is_some() {
+                self.peek_auto_idle = false;
+                self.peek_idle_since = None;
+            } else {
+                if self.peek_idle_since.is_none() {
+                    self.peek_idle_since = Some(std::time::Instant::now());
+                } else if let Some(t) = self.peek_idle_since {
+                    if t.elapsed().as_millis() >= 1200 {
+                        self.peek_auto_idle = true;
+                    }
+                }
+            }
+        } else {
+            self.peek_auto_idle = false;
+            self.peek_idle_since = None;
+        }
+        let peek_active = mode == PeekMode::Peek || (mode == PeekMode::Auto && self.peek_auto_idle);
+        if !peek_active {
+            self.peek_expanded.clear();
+            self.peek_hover_since = None;
+            self.peek_exit_since = None;
+            return;
+        }
+        let hover_delay: u128 = if self.motion.reduced { 0 } else { 150 };
+        let exit_delay: u128 = if self.motion.reduced { 0 } else { 800 };
+        // Collect transitions without borrowing self mutably across the loop.
+        let mut to_expand: Vec<isize> = Vec::new();
+        let mut to_collapse: Vec<isize> = Vec::new();
+        for s in &self.screens {
+            let id = s.m.id;
+            let near = self.near(s);
+            let mon_busy = self.shown.panel.as_ref().map(|p| p.monitor == id).unwrap_or(false)
+                || self.shown.menu.as_ref().map(|p| p.monitor == id).unwrap_or(false)
+                || !matches!(self.grab, crate::input::Grab::None);
+            if near && !mon_busy {
+                if !self.peek_expanded.contains(&id) {
+                    match self.peek_hover_since {
+                        Some((m, t)) if m == id => {
+                            if t.elapsed().as_millis() >= hover_delay {
+                                to_expand.push(id);
+                            }
+                        }
+                        _ => {
+                            self.peek_hover_since = Some((id, std::time::Instant::now()));
+                        }
+                    }
+                }
+            } else if let Some((m, _)) = self.peek_hover_since {
+                if m == id {
+                    self.peek_hover_since = None;
+                }
+            }
+            if self.peek_expanded.contains(&id) {
+                if mon_busy || near {
+                    self.peek_exit_since = None;
+                } else {
+                    match self.peek_exit_since {
+                        None => self.peek_exit_since = Some(std::time::Instant::now()),
+                        Some(t) => {
+                            if t.elapsed().as_millis() >= exit_delay {
+                                to_collapse.push(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for id in to_expand {
+            if !self.peek_expanded.contains(&id) {
+                self.peek_expanded.push(id);
+            }
+            self.peek_exit_since = None;
+            self.peek_hover_since = None;
+        }
+        for id in to_collapse {
+            self.peek_expanded.retain(|x| *x != id);
+            self.peek_exit_since = None;
+        }
+    }
+
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
@@ -1580,13 +1695,37 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
-            let side = Side::of(Scene {
+            let base_side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
+            // Peek mode: hide the bar down to the pill unless it is expanded or in use.
+            use smooth_core::config::PeekMode;
+            let peek_mode = self.st.cfg.bar.peek;
+            let side = if peek_mode == PeekMode::Normal {
+                base_side
+            } else {
+                let peek_active = peek_mode == PeekMode::Peek || (peek_mode == PeekMode::Auto && self.peek_auto_idle);
+                let expanded = self.peek_expanded.contains(&id);
+                let busy = panel.is_some() || menu;
+                let fullscreen_hide = self.st.cfg.bar.hide_in_fullscreen && full;
+                if fullscreen_hide {
+                    Side::Gone
+                } else if away {
+                    base_side
+                } else if peek_active {
+                    if expanded || busy || pointed {
+                        Side::Here
+                    } else {
+                        Side::Pill
+                    }
+                } else {
+                    base_side
+                }
+            };
             if s.side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);

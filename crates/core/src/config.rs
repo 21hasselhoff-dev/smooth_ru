@@ -58,6 +58,8 @@ choice!(BarLayer { Floating, Reserved });
 // Where a notification lands: the right lower corner of the monitor itself (`Corner`), or the earlier
 // behaviour, above the Windows taskbar: the bottom of the work area (`WorkArea`).
 choice!(NoticePlace { Corner, WorkArea });
+// Panel behaviour in Peek mode: Normal always shows the full bar; Auto hides it to the pill after idle; Peek keeps only the pill until the pointer returns.
+choice!(PeekMode { Normal, Auto, Peek });
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -219,6 +221,10 @@ pub struct Bar {
     pub hide: Hide,
     /// Smooth's bar as a floating layer over ordinary windows, or a strip reserved out of the work area.
     pub layer: BarLayer,
+    /// Peek behaviour of the bar: always full, auto-hide to the pill, or pill only.
+    pub peek: PeekMode,
+    /// Hide the bar and the pill over a full-screen window.
+    pub hide_in_fullscreen: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -393,6 +399,8 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             layer: BarLayer::Floating,
+             peek: PeekMode::Normal,
+             hide_in_fullscreen: false,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -529,11 +537,13 @@ impl Config {
     pub fn restore_like_before(&mut self) {
         self.general.minimize_anim = MinimizeAnim::Center;
         self.bar.layer = BarLayer::Reserved;
+        self.bar.peek = PeekMode::Normal;
+        self.bar.hide_in_fullscreen = false;
         self.alerts.place = NoticePlace::WorkArea;
     }
     /// Whether the two groups still hold what "how it was" would set.
     pub fn like_before(&self) -> bool {
-        self.general.minimize_anim == MinimizeAnim::Center && self.bar.layer == BarLayer::Reserved && self.alerts.place == NoticePlace::WorkArea
+        self.general.minimize_anim == MinimizeAnim::Center && self.bar.layer == BarLayer::Reserved && self.bar.peek == PeekMode::Normal && !self.bar.hide_in_fullscreen && self.alerts.place == NoticePlace::WorkArea
     }
     /// Older files knew `reserve_space`: it is read once and becomes the layer the bar stands in.
     pub fn migrate_reserve_space(&mut self, reserve: bool) {

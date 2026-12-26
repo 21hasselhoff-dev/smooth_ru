@@ -274,6 +274,12 @@ fn rows(l: &mut List, p: Page) {
                 tr("The corner is the monitor's own; above the taskbar uses the Windows work area"),
                 picks!(cfg.alerts.place, alerts.place; tr("In the corner of the monitor") => NoticePlace::Corner, tr("Above the Windows taskbar") => NoticePlace::WorkArea),
             );
+            l.pick(
+                tr("Peek mode"),
+                tr("Normal keeps the full bar; Auto hides it to the pill after idle; Peek keeps only the pill"),
+                picks!(cfg.bar.peek, bar.peek; tr("Normal") => PeekMode::Normal, tr("Auto") => PeekMode::Auto, tr("Peek") => PeekMode::Peek),
+            );
+            l.toggle(tr("Hide in full-screen windows"), tr("Hides the bar and the pill over a full-screen window"), cfg.bar.hide_in_fullscreen, |c| c.bar.hide_in_fullscreen ^= true);
             l.button(tr("Back to how it was"), tr("A window to the middle, the bar as a reserved strip, notifications above the taskbar. Other settings stay."), tr("Restore"), Act::Set(Rc::new(|c| c.restore_like_before())));
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
