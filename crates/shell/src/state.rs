@@ -34,6 +34,8 @@ pub enum What {
     Shot,
     /// A new version, and what is new in it.
     Update,
+    /// One notification of the stack in the corner of the monitor: its key in `State::notices`.
+    Notice(u64),
     Switcher,
     Quick(Quick),
     Widget(Island),
@@ -278,6 +280,9 @@ pub enum Act {
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
+    /// A card of the corner stack: open it, or put it away.
+    NoticeOpen(u64),
+    NoticeDismiss(u64),
     NotesClear,
     CopyCode,
     Day(Date),
@@ -381,6 +386,19 @@ pub struct Toast {
     /// Where a click leads.
     pub to: To,
 }
+
+/// A notification in the corner of the monitor, for a few seconds.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    /// Its own name among the stack: two notes of the same program may share an id of zero.
+    pub key: u64,
+    pub note: os::notify::Note,
+    pub until: Instant,
+    /// Where a click leads.
+    pub to: To,
+}
+/// The most that can be stacked at once: older ones make room.
+pub const NOTICES: usize = 5;
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
     /// Whoever sent it.
@@ -500,6 +518,8 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    /// Newest first: what the corner shows until each runs out.
+    pub notices: Vec<Notice>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -600,6 +620,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            notices: vec![],
             code: None,
             shot: None,
             volume_until: None,
@@ -725,6 +746,23 @@ impl State {
         } else {
             own
         }
+    }
+    /// Put a notification on the stack in the corner. The newest comes first; the oldest makes room.
+    pub fn notice(&mut self, key: u64, note: os::notify::Note, until: Instant, to: To) {
+        self.notices.retain(|n| n.key != key && n.until > Instant::now());
+        self.notices.insert(0, Notice { key, note, until, to });
+        self.notices.truncate(NOTICES);
+    }
+    /// Drop those whose time is up. Says whether any went.
+    pub fn notices_expired(&mut self) -> bool {
+        let now = Instant::now();
+        let before = self.notices.len();
+        self.notices.retain(|n| n.until > now);
+        self.notices.len() != before
+    }
+    /// When the next of them goes, if any are there.
+    pub fn notices_end(&self) -> Option<Instant> {
+        self.notices.iter().map(|n| n.until).min()
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

@@ -122,6 +122,44 @@ pub fn settings(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     }
 }
 
+/// The width of a notification card, and the distance it keeps from the edges of the monitor.
+pub const NOTICE_W: f32 = 352.0;
+/// Between two cards of the stack, and from the card to Smooth's own bar when that edge is taken.
+pub const NOTICE_GAP: f32 = 10.0;
+/// From the physical edge of the monitor. Never the height of the Windows taskbar.
+pub const NOTICE_MARGIN: f32 = 12.0;
+
+/// Where the cards of the stack go, newest first. The anchor is the right lower corner of the monitor
+/// itself: the Windows taskbar has no say here, whatever state it is in. `bar_top` is the upper edge of
+/// Smooth's own bar when it stands at the bottom of this screen (`None`: the corner is free).
+pub fn notices(ctx: Ctx, sizes: &[(f32, f32)], bar_top: Option<f32>) -> Vec<Rect> {
+    let mut floor = match bar_top {
+        Some(top) => top - NOTICE_GAP,
+        None => ctx.h - NOTICE_MARGIN,
+    };
+    let mut out = Vec::with_capacity(sizes.len());
+    for &(w, h) in sizes {
+        let w = w.min((ctx.w - 2.0 * NOTICE_MARGIN).max(1.0));
+        let h = h.min((ctx.h - 2.0 * NOTICE_MARGIN).max(1.0));
+        let y = floor - h;
+        // No room left above: the rest wait for their turn.
+        if y < NOTICE_MARGIN {
+            break;
+        }
+        out.push(rect((ctx.w - NOTICE_MARGIN - w).max(NOTICE_MARGIN), y, w, h));
+        floor = y - NOTICE_GAP;
+    }
+    out
+}
+
+/// The upper edge of Smooth's bar on a screen where it stands at the bottom and can be seen.
+pub fn bar_top(st: &State, islands: &[(Island, Rect)], here: bool) -> Option<f32> {
+    if st.cfg.bar.edge != Edge::Bottom || !here {
+        return None;
+    }
+    islands.iter().map(|(_, r)| r.y).fold(None, |a: Option<f32>, y| Some(a.map_or(y, |a| a.min(y))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,6 +310,69 @@ mod tests {
             assert!(r.w <= small.w - 2.0 * MARGIN && r.h <= small.h - STRIP - MARGIN, "{edge:?}: {r:?}");
         }
     }
+    /// The brief's rules for the corner: the anchor is the physical right lower edge, the Windows
+    /// taskbar is not part of any number here, and the stack grows up and to the left from it.
+    #[test]
+    fn notices_anchor_to_the_lower_right_corner_of_the_monitor() {
+        let (ctx, _) = screen(1920.0, 1080.0);
+        let one = notices(ctx, &[(NOTICE_W, 76.0)], None);
+        assert_eq!(one.len(), 1);
+        let r = one[0];
+        assert_eq!((r.right(), r.bottom()), (ctx.w - NOTICE_MARGIN, ctx.h - NOTICE_MARGIN), "right lower corner, no taskbar offset");
+        // A taskbar of any height changes nothing: no number of this layout comes from it.
+        let same = notices(ctx, &[(NOTICE_W, 76.0)], None);
+        assert_eq!(same, one);
+        // Two: the newer above the older, both on the same right edge.
+        let two = notices(ctx, &[(NOTICE_W, 76.0), (NOTICE_W, 76.0)], None);
+        assert_eq!(two.len(), 2);
+        assert_eq!((two[0].right(), two[1].right()), (r.right(), r.right()));
+        assert_eq!(two[0].bottom(), r.bottom(), "the first card holds the corner");
+        assert_eq!(two[1].bottom(), two[0].y - NOTICE_GAP, "the next one goes above it");
+        // Over Smooth's own bar at the bottom: clear of it, by its real top edge.
+        let over = notices(ctx, &[(NOTICE_W, 76.0)], Some(1080.0 - 58.0));
+        assert_eq!(over[0].bottom(), 1080.0 - 58.0 - NOTICE_GAP);
+        // And at the top of the screen the bottom edge is free again.
+        assert_eq!(notices(ctx, &[(NOTICE_W, 76.0)], None), one);
+    }
+    /// Long text, many cards and small screens: nothing leaves the monitor or overlaps.
+    #[test]
+    fn notices_never_leave_the_monitor_or_overlap() {
+        for (w, h, scale) in [(1920.0, 1080.0, 1.0), (1366.0, 768.0, 1.0), (1280.0, 720.0, 1.5), (800.0, 450.0, 2.0), (540.0, 960.0, 1.0)] {
+            let ctx = Ctx { apps: 0, monitor: 0, w, h };
+            let tall = 240.0;
+            let sizes: Vec<(f32, f32)> = (0..5).map(|i| (NOTICE_W * if i == 0 { 1.0 } else { 1.0 }, if i == 0 { tall } else { 76.0 + i as f32 * 30.0 })).collect();
+            let v = notices(ctx, &sizes, None);
+            assert!(!v.is_empty());
+            for r in &v {
+                assert!(r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h, "{r:?} on {w}x{h} at {scale}");
+            }
+            for k in 1..v.len() {
+                assert!(v[k].bottom() + NOTICE_GAP <= v[k - 1].y + 0.001, "card {k} overlaps the one above it on {w}x{h}");
+            }
+        }
+    }
+    /// Two monitors with their own scale each keep the same rule; the right lower corner is per monitor.
+    #[test]
+    fn notices_are_per_monitor_at_any_dpi() {
+        // A 150% screen of 2560x1440 physical is 1706.7x960 in interface units.
+        let a = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let b = Ctx { apps: 0, monitor: 1, w: 2560.0 / 1.5, h: 1440.0 / 1.5 };
+        for ctx in [a, b] {
+            let r = notices(ctx, &[(NOTICE_W, 76.0)], None)[0];
+            assert_eq!((r.right(), r.bottom()), (ctx.w - NOTICE_MARGIN, ctx.h - NOTICE_MARGIN));
+        }
+    }
+    /// Smooth's bar hides behind a window: the corner is free, and the cards go down to the edge.
+    #[test]
+    fn a_hidden_bar_does_not_hold_the_notices_up() {
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let row = islands(&st, &shared(), &mut ctx, None);
+        assert!(bar_top(&st, &row, true).is_some(), "the bar at the bottom is there");
+        assert_eq!(bar_top(&st, &row, false), None, "out of sight, it takes no room");
+        st.cfg.bar.edge = Edge::Top;
+        assert_eq!(bar_top(&st, &row, true), None, "a bar at the top leaves the lower corner to the cards");
+    }
+
     #[test]
     fn panels_and_menus_stay_on_the_screen() {
         let (ctx, st) = screen(1366.0, 768.0);

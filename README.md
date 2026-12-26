@@ -27,8 +27,13 @@ to hide these controls.
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.
 
+**Notifications** appear in the lower right corner of the monitor, stacked from the edge, as if the Windows taskbar were not
+there: the position never depends on it. Smooth's own bar pushes the stack up only when it really stands at the bottom of that
+screen. The bar is a floating layer over ordinary windows, maximised ones included: nothing is reserved at the bottom, so a
+browser reaches the physical lower edge of the monitor.
+
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
+volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
 
 - player with seeking, timer and focus mode;
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;

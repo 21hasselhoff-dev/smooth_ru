@@ -212,6 +212,20 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoticeOpen(key) => {
+                let n = self.st.notices.iter().find(|n| n.key == key).cloned();
+                self.st.notices.retain(|n| n.key != key);
+                self.dirty |= topic::NOTES;
+                match n.map(|n| n.to) {
+                    Some(To::Update) => self.act(Act::Open(What::Update), at),
+                    Some(To::Thread(id)) => self.act(Act::Agent(id), at),
+                    _ => {}
+                }
+            }
+            Act::NoticeDismiss(key) => {
+                self.st.notices.retain(|n| n.key != key);
+                self.dirty |= topic::NOTES;
+            }
             Act::NotesClear => {
                 let _ = self.to.notes.send(notify::Cmd::Clear);
                 self.st.notes.clear();

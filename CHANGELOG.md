@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.4
+
+### New
+
+- Notifications appear in the lower right corner of the monitor, stacked from its physical edge, as if the Windows taskbar did not exist for them: hiding, showing or resizing the taskbar changes nothing. Smooth's own bar pushes the stack up only when it really stands at the bottom of that screen.
+- Several notifications stack at once (up to five), newest in the corner, older ones above it; long text is capped with an ellipsis and never leaves the screen.
+- A notification about a new version carries an "Update now" button; a click on any card opens its sender, the T3 Code thread or the update page.
+
+### Changed
+
+- The bar is a floating layer, not a reserved band: Smooth registers no app bar, so a maximised browser or other ordinary window keeps the full height of the monitor down to its physical lower edge and no black strip is left where the Windows taskbar used to be.
+- The "Keep space for the bar" setting is gone with its config key; older config files load unchanged.
+- Settings, Notifications: "Show in the corner" instead of "Show in the pill".
+
+### Fixed
+
+- Notification cards are placed from the monitor's own corner with its own DPI, so two monitors at different scale do not shift them.
+
 ## 0.6.3
 
 ### New

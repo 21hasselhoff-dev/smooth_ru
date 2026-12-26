@@ -157,9 +157,9 @@ goes, and a screenshot that nobody took flies back into the pill.
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
-The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
-A second copy of the program (`--strip`, gone at once) says where the strip is: Windows hands the rectangle over in shared memory, but only
-between two processes, and the first `Shell_TrayWnd` it finds is our own.
+The bar reserves nothing. It is a floating layer over ordinary windows, not an app bar: it registers no strip with `SHAppBarMessage`, so
+maximised windows keep the whole monitor down to its physical lower edge and there is no black band where the Windows taskbar used to be.
+Outside its islands and panels clicks go through to the window below.
 
 ## Hiding
 

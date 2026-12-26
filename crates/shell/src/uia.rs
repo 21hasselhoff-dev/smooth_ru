@@ -79,6 +79,8 @@ fn surface_no(s: Slot) -> usize {
         Slot::Menu => 1,
         Slot::Sheet => 2,
         Slot::Pop => 3,
+        // Notices are read out by `announce`; they have no places of their own in the tree.
+        Slot::Notice(_) => 3,
         Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
