@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, Lang};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -303,6 +303,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(3.0);
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
+            });
+            // Like the language in the tray of Windows, but in our own colours and type.
+            let (code, name) = match smooth_core::i18n::lang() {
+                Lang::Ru => ("РУС", "Русский"),
+                Lang::Pl => ("POL", "Polski"),
+                _ => ("ENG", "English"),
+            };
+            chunk(f, tr("Language"), name.to_string(), Act::Open(What::Settings(Page::General)), &mut |f| {
+                f.sized(code, "ENG", 12.5, 600, c.dim);
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
