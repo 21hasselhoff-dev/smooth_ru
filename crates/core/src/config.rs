@@ -49,6 +49,15 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+// Where a window goes when it is minimised, and where it comes back from. `Icon`: to and from its own
+// app cell on the bar of the same monitor. `Center`: the earlier behaviour, the middle of the screen.
+choice!(MinimizeAnim { Icon, Center });
+// Smooth's bar as a floating layer over ordinary windows (`Floating`), or the earlier behaviour: a strip
+// reserved out of the work area, so maximised windows end above it (`Reserved`).
+choice!(BarLayer { Floating, Reserved });
+// Where a notification lands: the right lower corner of the monitor itself (`Corner`), or the earlier
+// behaviour, above the Windows taskbar: the bottom of the work area (`WorkArea`).
+choice!(NoticePlace { Corner, WorkArea });
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -175,6 +184,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Where a minimised window flies, and where a restored one comes back from.
+    pub minimize_anim: MinimizeAnim,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -206,6 +217,8 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// Smooth's bar as a floating layer over ordinary windows, or a strip reserved out of the work area.
+    pub layer: BarLayer,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -287,6 +300,8 @@ pub struct Alerts {
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
+    /// Where they land: the corner of the monitor, or above the Windows taskbar as before.
+    pub place: NoticePlace,
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
@@ -347,6 +362,7 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            minimize_anim: MinimizeAnim::Icon,
         }
     }
 }
@@ -376,6 +392,7 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            layer: BarLayer::Floating,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -407,7 +424,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, place: NoticePlace::Corner, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -468,6 +485,10 @@ impl Config {
             ai: section(&t, "ai"),
             files: section(&t, "files"),
         };
+        // Older files had `[bar] reserve_space`. Read once: it says which layer the bar stands in.
+        if let Some(v) = t.get("bar").and_then(|v| v.as_table()).and_then(|b| b.get("reserve_space")).and_then(|v| v.as_bool()) {
+            c.migrate_reserve_space(v);
+        }
         // A removed language in [general] must not cost the other keys of the section.
         if let Some(general) = t.get("general").and_then(|v| v.as_table()) {
             if let Some(v) = general.get("language") {
@@ -501,6 +522,24 @@ impl Config {
         self.files.pins.retain(|p| !p.is_empty() && seen.insert(p.to_lowercase()));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+    }
+    /// The earlier behaviour of the two groups in Settings: "Back to how it was". A window goes back to the
+    /// middle of the screen, the bar reserves its strip again, and notifications sit above the Windows
+    /// taskbar. Nothing else is touched: pins, tint, language, the app list and every other setting stay.
+    pub fn restore_like_before(&mut self) {
+        self.general.minimize_anim = MinimizeAnim::Center;
+        self.bar.layer = BarLayer::Reserved;
+        self.alerts.place = NoticePlace::WorkArea;
+    }
+    /// Whether the two groups still hold what "how it was" would set.
+    pub fn like_before(&self) -> bool {
+        self.general.minimize_anim == MinimizeAnim::Center && self.bar.layer == BarLayer::Reserved && self.alerts.place == NoticePlace::WorkArea
+    }
+    /// Older files knew `reserve_space`: it is read once and becomes the layer the bar stands in.
+    pub fn migrate_reserve_space(&mut self, reserve: bool) {
+        if reserve {
+            self.bar.layer = BarLayer::Reserved;
+        }
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -595,6 +634,55 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(saved, c);
     }
+    /// 0.6.4 files carry no new keys: they load as the desired behaviour, keeping every other setting.
+    #[test]
+    fn old_files_get_the_new_defaults_and_keep_their_settings() {
+        let c = Config::parse("[general]\nname = \"Ola\"\n[look]\ntint = 0.5\n[bar]\nicon_size = 30.0\n[alerts]\nseconds = 10\n");
+        assert_eq!((c.general.minimize_anim, c.bar.layer, c.alerts.place), (MinimizeAnim::Icon, BarLayer::Floating, NoticePlace::Corner));
+        assert_eq!((c.general.name.as_str(), c.look.tint, c.bar.icon_size, c.alerts.seconds), ("Ola", 0.5, 30.0, 10));
+    }
+    /// A file that still says `reserve_space = true` gets the reserved strip back; `false` stays floating.
+    #[test]
+    fn reserve_space_becomes_the_layer() {
+        assert_eq!(Config::parse("[bar]\nreserve_space = true\n").bar.layer, BarLayer::Reserved);
+        assert_eq!(Config::parse("[bar]\nreserve_space = false\n").bar.layer, BarLayer::Floating);
+        assert_eq!(Config::parse("[bar]\nlayer = \"reserved\"\n").bar.layer, BarLayer::Reserved);
+        assert_eq!(Config::parse("[bar]\nlayer = \"floating\"\n").bar.layer, BarLayer::Floating);
+        assert_eq!(Config::parse("[bar]\nlayer = \"nonsense\"\n").bar.layer, BarLayer::Floating);
+    }
+    /// "Back to how it was" touches the two groups only; everything else stays as the user left it.
+    #[test]
+    fn back_to_how_it_was_changes_only_the_two_groups() {
+        let mut c = Config::default();
+        c.general.name = "Ola".into();
+        c.look.tint = 0.5;
+        c.bar.layer = BarLayer::Floating;
+        c.alerts.place = NoticePlace::Corner;
+        c.general.minimize_anim = MinimizeAnim::Icon;
+        c.bar.pins = Some(vec!["steam:1".into()]);
+        c.alerts.muted = vec!["app:x".into()];
+        let before = c.clone();
+        assert!(!c.like_before());
+        c.restore_like_before();
+        assert!(c.like_before());
+        let mut back = before;
+        back.general.minimize_anim = MinimizeAnim::Center;
+        back.bar.layer = BarLayer::Reserved;
+        back.alerts.place = NoticePlace::WorkArea;
+        assert_eq!(c, back, "nothing but the two groups moved");
+        // And the round trip through the file keeps it.
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
+        // The desired behaviour is one choice each, still selectable.
+        let mut want = Config::default();
+        want.restore_like_before();
+        want.general.minimize_anim = MinimizeAnim::Icon;
+        want.bar.layer = BarLayer::Floating;
+        want.alerts.place = NoticePlace::Corner;
+        assert!(want.like_before() == false);
+        assert_eq!((want.general.minimize_anim, want.bar.layer, want.alerts.place), (MinimizeAnim::Icon, BarLayer::Floating, NoticePlace::Corner));
+    }
+
     #[test]
     fn a_broken_file_is_kept() {
         let p = std::env::temp_dir().join(format!("smooth-{}.toml", std::process::id()));

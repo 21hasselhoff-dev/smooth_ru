@@ -54,6 +54,8 @@ pub enum Tick {
     Paste,
     /// The picture of a screenshot reaches the pill.
     Land,
+    /// One frame of a window flying to its icon, or out of it.
+    Flight,
     /// What is being dragged hangs straight again.
     Level,
     Reveal,
@@ -102,6 +104,15 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
+/// A window in the middle of flying to its icon, or out of it.
+#[derive(Clone, Debug)]
+pub struct Flighting {
+    pub app: String,
+    pub monitor: isize,
+    pub dir: smooth_core::flight::Dir,
+    pub started: Instant,
+    pub dur: Duration,
+}
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -218,6 +229,9 @@ pub struct App {
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
+    /// The flight of a minimising or restoring window, from the event hook to the end of the way.
+    /// `None` when nothing flies. `dir`: into the app's cell, or out of it.
+    pub flighting: Option<Flighting>,
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
@@ -312,6 +326,7 @@ impl App {
             sketch: None,
             taking: None,
             reveal: false,
+            flighting: None,
             apps_at: None,
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
@@ -585,6 +600,7 @@ impl App {
             }
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
+            Tick::Flight => self.tick_flight(),
             Tick::Level => self.level(),
             Tick::Windows => {
                 self.windows();
@@ -793,6 +809,10 @@ impl App {
                 if !self.run.trial {
                     taskbar::cover_again();
                 }
+                for s in &mut self.screens {
+                    s.forget_strip();
+                }
+                self.reserve();
                 self.after(Tick::Cover, 1500);
             }
             Ev::Ending => {
@@ -863,6 +883,88 @@ impl App {
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
     }
+    /// A window is going into the taskbar or coming back out of it. `towards_icon`: into its app's cell
+    /// on the bar of the monitor the window is on. Only when the setting asks for the icon and the app
+    /// has a cell there; otherwise nothing flies and the window does whatever the system does.
+    fn window_flight(&mut self, h: isize, towards_icon: bool) {
+        if self.st.cfg.general.minimize_anim != smooth_core::config::MinimizeAnim::Icon || self.run.trial || self.run.hands_off {
+            return;
+        }
+        let Some(app) = self.st.owner.get(&h).cloned().or_else(|| self.st.wins.iter().find(|w| w.hwnd == h).and_then(|w| self.st.owner.get(&w.hwnd).cloned())) else { return };
+        // A full-screen window is its own case: no flight, the system does what it does.
+        if wins::fullscreen(h).is_some() {
+            return;
+        }
+        // The monitor the window is on, not the one with the keyboard.
+        let monitor = wins::monitor_of(h);
+        if monitor == 0 {
+            return;
+        }
+        let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) else { return };
+        // Where the window is now, or where it will stand when it is back.
+        let rect = if towards_icon { wins::frame(h) } else { wins::rest_frame(h).or_else(|| wins::frame(h)) };
+        let Some(rect) = rect else { return };
+        if self.screens[n].cell(&self.st, &app).is_none() {
+            return;
+        }
+        // A still of the window, capped so a 4K window does not become a 60 MB layer.
+        let (k, max) = (self.screens[n].scale, 960.0);
+        let still = os::image::capture_window(h, ((rect.w * k).min(max)) as i32, ((rect.h * k).min(640.0)) as i32).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+        // Reduced motion: no long flight at all. The window does what the system does, at once.
+        let dur = self.motion.flight();
+        if dur.is_zero() {
+            return;
+        }
+        let dir = if towards_icon { smooth_core::flight::Dir::ToIcon } else { smooth_core::flight::Dir::FromIcon };
+        if self.screens[n].begin_window_flight(&self.st, &app, dir, still.as_ref(), rect, dur) {
+            self.flighting = Some(Flighting { app, monitor, dir, started: Instant::now(), dur });
+            self.after(Tick::Flight, 16);
+        }
+    }
+    fn minimize_started(&mut self, h: isize) {
+        if self.st.wins.iter().any(|w| w.hwnd == h) || self.st.owner.contains_key(&h) {
+            self.window_flight(h, true);
+        }
+    }
+    fn minimize_ended(&mut self, h: isize) {
+        // The same event comes when a window has just gone away and when it comes back. Only the
+        // second one starts a flight: a window that is still minimised is not coming back.
+        if wins::minimized(h) {
+            return;
+        }
+        if !self.st.wins.iter().any(|w| w.hwnd == h) {
+            return;
+        }
+        self.window_flight(h, false);
+    }
+    /// One frame of a flight: follow the icon if the bar moved under it, and end it on time.
+    fn tick_flight(&mut self) {
+        let Some(f) = self.flighting.clone() else { return };
+        if f.started.elapsed() >= f.dur {
+            // The window has landed in its cell: the icon gives a little hop, nothing else moves.
+            let arrived = f.dir == smooth_core::flight::Dir::ToIcon && self.screens.iter().any(|s| s.m.id == f.monitor && s.cell(&self.st, &f.app).is_some());
+            let app = f.app.clone();
+            self.stop_window_flight();
+            if arrived {
+                self.poke(&app, Poke::Dip);
+            }
+            return;
+        }
+        let running = self.screens.iter_mut().filter(|s| s.m.id == f.monitor).any(|s| s.tick_flights(&self.st).is_some());
+        if running {
+            self.after(Tick::Flight, 16);
+        } else {
+            self.flighting = None;
+        }
+    }
+    pub fn stop_window_flight(&mut self) {
+        self.cancel(Tick::Flight);
+        self.flighting = None;
+        for s in &mut self.screens {
+            s.end_window_flight();
+        }
+    }
+
     /// The icon hops until the app has a new window, or it takes too long.
     pub fn starts(&mut self, id: &str) {
         let had = self.open_windows(id);
@@ -968,6 +1070,8 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
+            Msg::Windows(wins::Change::MinimizeStart(h)) => self.minimize_started(h),
+            Msg::Windows(wins::Change::MinimizeEnd(h)) => self.minimize_ended(h),
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
@@ -1317,6 +1421,13 @@ impl App {
     fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
+        // `BarLayer::Floating` (the default): Smooth reserves nothing, a maximised window keeps the
+        // whole monitor. `BarLayer::Reserved`: the earlier behaviour, an ordinary app bar.
+        wins::ANIMATE_MIN.store(c.general.minimize_anim == smooth_core::config::MinimizeAnim::Icon && !self.run.trial && !self.run.hands_off, Relaxed);
+        let reserved = c.bar.layer == smooth_core::config::BarLayer::Reserved && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        for s in &mut self.screens {
+            s.reserve(&self.st, reserved);
+        }
     }
 
     pub fn refresh_apps(&mut self) {
@@ -2082,7 +2193,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.hide, c.bar.layer, g.minimize_anim)
         };
         if g(&was) != g(&now) {
             self.take_over();

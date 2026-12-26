@@ -256,6 +256,25 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for codes and the volume.")),
             }
+            // One switch for both directions: a window cannot fly into its icon and come back from the middle.
+            l.section(tr("Minimize and restore"));
+            l.pick(
+                tr("Windows fly to"),
+                tr("Where a minimised window goes, and where a restored one starts"),
+                picks!(cfg.general.minimize_anim, general.minimize_anim; tr("The app icon") => MinimizeAnim::Icon, tr("The middle of the screen") => MinimizeAnim::Center),
+            );
+            l.section(tr("Bottom bar, panel and notifications"));
+            l.pick(
+                tr("Bar layer"),
+                tr("Floating stays above ordinary windows and keeps no space; a reserved strip shortens maximised windows"),
+                picks!(cfg.bar.layer, bar.layer; tr("Floating over windows") => BarLayer::Floating, tr("Reserved strip") => BarLayer::Reserved),
+            );
+            l.pick(
+                tr("Notifications appear"),
+                tr("The corner is the monitor's own; above the taskbar uses the Windows work area"),
+                picks!(cfg.alerts.place, alerts.place; tr("In the corner of the monitor") => NoticePlace::Corner, tr("Above the Windows taskbar") => NoticePlace::WorkArea),
+            );
+            l.button(tr("Back to how it was"), tr("A window to the middle, the bar as a reserved strip, notifications above the taskbar. Other settings stay."), tr("Restore"), Act::Set(Rc::new(|c| c.restore_like_before())));
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));

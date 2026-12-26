@@ -211,6 +211,19 @@ pub fn monitors() -> Vec<Monitor> {
     v.sort_by_key(|m| (!m.primary, m.x, m.y));
     v
 }
+/// The work area of a monitor: its rectangle without the space the Windows taskbar keeps. `None` when
+/// the monitor is gone. Only the optional "as it was" notification placement reads it; the corner
+/// placement uses `rcMonitor` alone and never the work area.
+pub fn work_area(id: isize) -> Option<(i32, i32, i32, i32)> {
+    unsafe {
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(HMONITOR(id as *mut _), &mut i).as_bool() {
+            return None;
+        }
+        let r = i.rcWork;
+        Some((r.left, r.top, r.right, r.bottom))
+    }
+}
 pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe {

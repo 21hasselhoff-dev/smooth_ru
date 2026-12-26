@@ -60,6 +60,22 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
+        if name == "flight" {
+            // `flight out.png [light] [ru] [t=0.5] [dir=to|from] [bar=bottom|top] [app=1]`
+            // Key frame of a window on its way to an app cell on the bar, or out of it. A still: it shows
+            // composition only, never the motion itself.
+            let out = args.get(1).cloned().unwrap_or("out.png".into());
+            let t: f32 = val("t").and_then(|s| s.parse().ok()).unwrap_or(0.5);
+            let from_icon = val("dir") == Some("from");
+            let top = val("bar") == Some("top");
+            let app: usize = val("app").and_then(|s| s.parse().ok()).unwrap_or(1);
+            if top {
+                st.cfg.bar.edge = smooth_core::config::Edge::Top;
+            }
+            let (w, h, px) = flight_scene(&gfx, &mut st, scale, t, from_icon, app)?;
+            os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
+            return Ok(());
+        }
         if name == "notices" {
             // `notices out.png [light] [ru] [bar=bottom|top|hidden] [count=1|2] [long] [update] [maximized]`
             let out = args.get(1).cloned().unwrap_or("out.png".into());
@@ -90,6 +106,57 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         Ok(())
     }
+}
+
+/// Key frame of a window flying into its app cell on the bar, or growing out of it. The frame is the
+/// model's own (`smooth_core::flight`), at progress `t`, drawn over the bar exactly as the compositor
+/// would put it: the picture shrinks towards the icon's centre, the icon is where the bar says it is.
+fn flight_scene(gfx: &Rc<Gfx>, st: &mut State, scale: f32, t: f32, from_icon: bool, app: usize) -> Result<(u32, u32, Vec<u8>)> {
+    let (w, h) = (1280.0f32, 720.0f32);
+    let mut ctx = Ctx { apps: 6, monitor: 1, w, h };
+    let sh = &gfx.shared;
+    let row = layout::islands(st, sh, &mut ctx, None);
+    // The app cell's centre on the bar, from the same layout the bar uses: the middle of its icon.
+    let apps = row.iter().find(|(i, _)| *i == Island::Apps).map(|(_, r)| *r).unwrap_or(rect(w / 2.0 - 150.0, h - 48.0, 300.0, 40.0));
+    let slot = views::bar::SLOT;
+    let cell = rect(apps.x + 5.0 + slot * (app as f32 + 0.5) - 13.0, apps.y + apps.h / 2.0 - 14.0, 26.0, 26.0);
+    // A browser-like window: the picture starts at this rectangle, or ends in it.
+    let win = rect(180.0, 90.0, 760.0, 470.0);
+    let (a, b) = if from_icon { (cell, win) } else { (win, cell) };
+    let f = smooth_core::flight::Flight { from: a, to: b, dir: if from_icon { smooth_core::flight::Dir::FromIcon } else { smooth_core::flight::Dir::ToIcon } };
+    let (r, o) = f.at(t);
+    let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+    let px = gfx.offscreen(pw, ph, scale, |p| {
+        p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x2b3558)), (0.55, rgb(0x4a4a72)), (1.0, rgb(0x8a5a7c))], true);
+        // The window the picture came from, or goes to, faint: where it is and where it is heading.
+        p.fill(win, 12.0, Color::WHITE.alpha(0.05));
+        p.stroke(win, 12.0, 1.0, Color::WHITE.alpha(0.16));
+        for (island, r_) in &row {
+            let what = What::Island(*island);
+            glass(p, st, *r_, views::radius(&what, r_.h));
+            view(p, st, ctx, &what, *r_);
+        }
+        // The moving picture: a still of the window, shrinking (or growing) and fading as the model says.
+        p.inner(r, |p| {
+            let a = p.area();
+            let base = if st.pal.dark { rgb(0x1c1f27) } else { rgb(0xf3f4f8) };
+            p.fill(a, 10.0, base.alpha(o));
+            p.fill(rect(a.x, a.y, a.w, a.h * 0.11), 0.0, if st.pal.dark { rgb(0x262a35) } else { rgb(0xe4e7ee) }.alpha(o));
+            for k in 0..3 {
+                p.circle(a.x + 16.0 + k as f32 * 14.0, a.y + a.h * 0.055, 4.0, if st.pal.dark { rgb(0x4a5065) } else { rgb(0xbfc4d0) }.alpha(o));
+            }
+            for k in 0..5 {
+                let y = a.y + a.h * (0.2 + k as f32 * 0.14);
+                let lw = (a.w * (0.62 - (k % 3) as f32 * 0.1)).max(12.0);
+                p.fill(rect(a.x + a.w * 0.08, y, lw, (a.h * 0.05).max(3.0)), 3.0, if st.pal.dark { rgb(0x343a4b) } else { rgb(0xd7dae3) }.alpha(o));
+            }
+            p.stroke(a, 10.0, 1.0, Color::WHITE.alpha(0.22 * o));
+        });
+        // A ring round the icon it is going to, while it is on its way in.
+        let q = cell.center(40.0, 40.0);
+        p.stroke(q, 20.0, 1.5, st.pal.accent.alpha(0.55));
+    })?;
+    Ok((pw, ph, px))
 }
 
 /// Mock-up of the notification stack in the right lower corner of a monitor, with Smooth's own bar as
@@ -153,7 +220,7 @@ fn demo_notices(st: &mut State, count: usize, long: bool, update: bool) {
     st.notices.clear();
     if update {
         // Newest: a notification about a new version of Smooth itself.
-        st.notice(9, note(0, smooth_core::APP, "", "Smooth 0.6.4 is here", "Click to see what is new"), until, To::Update);
+        st.notice(9, note(0, smooth_core::APP, "", "Smooth 0.6.5 is here", "Click to see what is new"), until, To::Update);
     }
     if count >= 2 && !update {
         st.notice(2, note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room"), until, To::Sender);

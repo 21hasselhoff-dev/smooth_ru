@@ -304,6 +304,56 @@ pub fn close(h: isize) {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
     }
 }
+/// Whether the window is minimised right now.
+pub fn minimized(h: isize) -> bool {
+    unsafe { h != 0 && IsIconic(hwnd(h)).as_bool() }
+}
+/// The monitor a window is on: the one it covers most of, or the nearest one when it is between them.
+pub fn monitor_of(h: isize) -> isize {
+    unsafe {
+        if h == 0 || !IsWindow(Some(hwnd(h))).as_bool() {
+            return 0;
+        }
+        MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST).0 as isize
+    }
+}
+/// Where the visible part of a window is, on the desktop, without the invisible grab margins or the
+/// drop shadow. `None` when it has no place of its own: minimised, hidden or gone.
+pub fn frame(h: isize) -> Option<Rect> {
+    unsafe {
+        let w = hwnd(h);
+        if h == 0 || !IsWindow(Some(w)).as_bool() || IsIconic(w).as_bool() || !IsWindowVisible(w).as_bool() {
+            return None;
+        }
+        let mut q = RECT::default();
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() && GetWindowRect(w, &mut q).is_err() {
+            return None;
+        }
+        let (w_, h_) = (q.right - q.left, q.bottom - q.top);
+        (w_ > 24 && h_ > 24).then(|| rect(q.left as f32, q.top as f32, w_ as f32, h_ as f32))
+    }
+}
+/// Where a minimised window will stand when it comes back: its normal placement, screen space. This is
+/// what a restoring animation grows to, so that it ends in the very rectangle the window gets.
+pub fn rest_frame(h: isize) -> Option<Rect> {
+    unsafe {
+        let w = hwnd(h);
+        if h == 0 || !IsWindow(Some(w)).as_bool() {
+            return None;
+        }
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if GetWindowPlacement(w, &mut p).is_err() {
+            return None;
+        }
+        let r = p.rcNormalPosition;
+        let (w_, h_) = (r.right - r.left, r.bottom - r.top);
+        (w_ > 24 && h_ > 24).then(|| rect(r.left as f32, r.top as f32, w_ as f32, h_ as f32))
+    }
+}
+/// Whether a window is maximised: restored it fills its monitor, not its normal placement.
+pub fn maximized(h: isize) -> bool {
+    unsafe { IsZoomed(hwnd(h)).as_bool() }
+}
 pub fn hung(h: isize) -> bool {
     unsafe { IsHungAppWindow(hwnd(h)).as_bool() }
 }
@@ -429,10 +479,17 @@ pub enum Change {
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
     Moved,
+    /// A window is going into the taskbar: its handle.
+    MinimizeStart(isize),
+    /// The minimize or restore animation of a window has ended.
+    MinimizeEnd(isize),
     /// A taskbar window of Explorer was shown.
     Taskbar,
 }
 
+/// Report `Change::MinimizeStart` and `Change::MinimizeEnd`: a window is going into the taskbar or
+/// coming back out of it. `true` while Smooth's own animation is wanted.
+pub static ANIMATE_MIN: AtomicBool = AtomicBool::new(false);
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
@@ -478,6 +535,8 @@ pub fn watch(post: Post<Change>) {
                 SHOWN.set(Some(now));
                 Change::Taskbar
             }
+            EVENT_SYSTEM_MINIMIZESTART if ANIMATE_MIN.load(Relaxed) => Change::MinimizeStart(id(h)),
+            EVENT_SYSTEM_MINIMIZEEND if ANIMATE_MIN.load(Relaxed) => Change::MinimizeEnd(id(h)),
             _ => Change::List,
         };
         POST.with_borrow(|p| {

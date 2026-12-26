@@ -133,10 +133,20 @@ pub const NOTICE_MARGIN: f32 = 12.0;
 /// itself: the Windows taskbar has no say here, whatever state it is in. `bar_top` is the upper edge of
 /// Smooth's own bar when it stands at the bottom of this screen (`None`: the corner is free).
 pub fn notices(ctx: Ctx, sizes: &[(f32, f32)], bar_top: Option<f32>) -> Vec<Rect> {
-    let mut floor = match bar_top {
+    let floor = match bar_top {
         Some(top) => top - NOTICE_GAP,
         None => ctx.h - NOTICE_MARGIN,
     };
+    notices_from(ctx, sizes, floor)
+}
+/// The earlier behaviour (`NoticePlace::WorkArea`): the stack ends at the bottom of the Windows work area,
+/// above the taskbar, as it did before 0.6.4. `bottom` is the work area's lower edge in units of the
+/// interface. Cards never rise above the top of the monitor.
+pub fn notices_work_area(ctx: Ctx, sizes: &[(f32, f32)], bottom: f32) -> Vec<Rect> {
+    notices_from(ctx, sizes, bottom - NOTICE_MARGIN)
+}
+fn notices_from(ctx: Ctx, sizes: &[(f32, f32)], floor: f32) -> Vec<Rect> {
+    let mut floor = floor;
     let mut out = Vec::with_capacity(sizes.len());
     for &(w, h) in sizes {
         let w = w.min((ctx.w - 2.0 * NOTICE_MARGIN).max(1.0));

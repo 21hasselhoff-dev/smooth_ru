@@ -30,6 +30,21 @@ pub struct Panel {
     pub from: Rect,
 }
 
+/// A window on its way into its app cell on the bar, or out of it. The picture (or, when the window
+/// will not draw a still of itself, a rounded outline of it) shrinks towards the icon's centre, or
+/// grows from it. The place of the icon is read again every tick.
+struct WinFlight {
+    id: String,
+    flight: smooth_core::flight::Flight,
+    started: Instant,
+    dur: Duration,
+    root: ContainerVisual,
+    body: Layer,
+    clip: CompositionRoundedRectangleGeometry,
+    /// Where the picture was last put, so a still frame costs nothing.
+    at: Option<(Rect, f32)>,
+}
+
 /// A window taken from the bar by its picture, on its way to another place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cargo {
@@ -146,6 +161,8 @@ pub struct Overlay {
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
+    /// The reserved strip, only with `BarLayer::Reserved`.
+    strip: Option<smooth_platform::taskbar::Strip>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -163,6 +180,8 @@ pub struct Overlay {
     fading_drags: Vec<(ContainerVisual, Instant)>,
     /// Only one screenshot can own the pill. Fading clipboard drags are independent.
     shot_flight: Option<ContainerVisual>,
+    /// The picture of a window on its way to or from its app cell on the bar.
+    win_flight: Option<WinFlight>,
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
@@ -213,6 +232,7 @@ impl Overlay {
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
+            strip: None,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -225,6 +245,7 @@ impl Overlay {
             leaving: vec![],
             fading_drags: vec![],
             shot_flight: None,
+            win_flight: None,
             held: None,
             region: vec![],
             side: Side::Here,
@@ -278,10 +299,24 @@ impl Overlay {
         Ok(())
     }
 
+    /// Reserve a strip of the screen for the bar, the earlier behaviour (`BarLayer::Reserved`). It is an
+    /// ordinary app bar then, so maximised windows end above it. The default (`BarLayer::Floating`)
+    /// reserves nothing.
+    pub fn reserve(&mut self, st: &State, on: bool) {
+        if !on {
+            self.strip = None;
+            return;
+        }
+        let height = (layout::STRIP * self.scale).round() as i32;
+        self.strip.get_or_insert_with(|| smooth_platform::taskbar::Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
+    }
     /// Where the bar sits along its edge of this monitor: `left, top, right, bottom`. It tells whether a
     /// window reaches the bar, for `Hide::Covered`. Nothing is reserved out of the screen for the bar: Smooth
     /// is a floating layer over ordinary windows, so a maximised browser or app keeps the whole monitor down
     /// to its physical lower edge, with no black strip where the Windows taskbar used to be.
+    pub fn forget_strip(&mut self) {
+        self.strip = None;
+    }
     pub fn area(&self, _st: &State) -> (i32, i32, i32, i32) {
         let (m, h) = (&self.m, ((layout::STRIP + 4.0 - layout::MARGIN) * self.scale).round() as i32);
         match _st.cfg.bar.edge {
@@ -441,7 +476,14 @@ impl Overlay {
         // The bar counts only where it is really on this screen: in the corner, beside a lone pill, or not at all.
         let bar_top = if self.side.shows(Island::Pill) { layout::bar_top(st, places, !self.kept_off) } else { None };
         let sizes: Vec<(f32, f32)> = st.notices.iter().map(|n| views::size(st, sh, self.ctx, &What::Notice(n.key))).collect();
-        let rects = layout::notices(self.ctx, &sizes, bar_top);
+        let rects = match st.cfg.alerts.place {
+            // The earlier behaviour: above the Windows taskbar, at the bottom of the work area.
+            smooth_core::config::NoticePlace::WorkArea => {
+                let bottom = smooth_platform::util::work_area(self.m.id).map_or(self.ctx.h, |(_, _t, _, b)| (b - self.m.y) as f32 / self.scale);
+                layout::notices_work_area(self.ctx, &sizes, bottom)
+            }
+            smooth_core::config::NoticePlace::Corner => layout::notices(self.ctx, &sizes, bar_top),
+        };
         let wanted: Vec<(u64, Rect)> = st.notices.iter().zip(rects).map(|(n, r)| (n.key, r)).collect();
         if wanted.is_empty() && self.notices.is_empty() {
             return Ok(());
@@ -663,6 +705,24 @@ impl Overlay {
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
+    /// Where the cell of an app stands on this screen right now, in units of the interface: the centre
+    /// of its icon on the apps island. `None` when the bar is not on this screen, the app has no cell
+    /// here (hidden, more apps, another screen's own apps) or the bar is away. The flight of a
+    /// minimised window reads this every tick, so a reordered or dragged bar leads it to the icon as
+    /// it is then, and a vanished cell ends the flight instead of sending it to the middle of the screen.
+    pub fn cell(&self, _st: &State, id: &str) -> Option<Rect> {
+        if !self.side.shows(Island::Apps) || !self.side.shows(Island::Pill) {
+            return None;
+        }
+        let s = self.surface(Slot::Bar(Island::Apps))?;
+        if !matches!(s.what, What::Island(Island::Apps)) {
+            return None;
+        }
+        // Sprites are in the page's own coordinates; the surface sits at `s.rect`.
+        let sprite = s.page.sprite(id)?;
+        let r = sprite.r.offset(s.rect.x, s.rect.y);
+        Some(r)
+    }
 
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
@@ -835,6 +895,123 @@ impl Overlay {
         self.shot_flight = Some(v);
         Some(time)
     }
+    /// Start or stop the picture of a window flying to its app cell, or out of it.
+    /// `dir` and the picture come from `App::fly_window`; the icon's place is looked up from `cell`
+    /// on every tick of `tick_flights`.
+    pub fn begin_window_flight(&mut self, st: &State, id: &str, dir: smooth_core::flight::Dir, still: Option<&Rc<Bitmap>>, from: Rect, dur: Duration) -> bool {
+        if self.win_flight.is_some() {
+            // One at a time: an older flight is finished at once rather than piling up.
+            self.end_window_flight();
+        }
+        let Some(cell) = self.cell(st, id) else { return false };
+        let k = self.scale;
+        // `from` is the window's rectangle on the desktop in physical pixels; the cell is in interface
+        // units of this screen. Both become pixels inside this screen's window.
+        let off = (self.m.x as f32, self.m.y as f32);
+        let win = from.offset(-off.0, -off.1);
+        let icon = cell.scale(k).offset(-off.0, -off.1);
+        let (a, b) = match dir {
+            smooth_core::flight::Dir::ToIcon => (win, icon),
+            smooth_core::flight::Dir::FromIcon => (icon, win),
+        };
+        // In pixels of this screen: the flight lives in the compositor, which counts them.
+        let flight = smooth_core::flight::Flight { from: a, to: b, dir };
+        let layer = match self.gfx.layer() {
+            Ok(l) => l,
+            Err(_) => return false,
+        };
+        let (w0, h0) = (flight.from.w.max(1.0), flight.from.h.max(1.0));
+        let painted = match still {
+            Some(bm) => layer.paint(w0 / k, h0 / k, k, |p| {
+                p.image(bm, p.area(), 10.0 / k, 1.0);
+            }),
+            None => layer.paint(w0 / k, h0 / k, k, |p| {
+                let a = p.area();
+                p.fill(a, 10.0 / k, st.pal.card);
+                p.stroke(a, 10.0 / k, 1.0, st.pal.rim);
+            }),
+        };
+        if painted.is_err() {
+            return false;
+        }
+        let _ = layer.stretch();
+        let root = match self.gfx.compositor.CreateContainerVisual() {
+            Ok(v) => v,
+            Err(_) => return false,
+        };
+        // A rounded clip keeps the corners of the card whatever its size; it only costs a geometry.
+        let clip = match self.gfx.compositor.CreateRoundedRectangleGeometry() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        let (w, h) = (flight.from.w, flight.from.h);
+        let _ = clip.SetSize(windows_numerics::Vector2 { X: w, Y: h });
+        let q = (10.0 * k).min(w / 2.0).min(h / 2.0);
+        let _ = clip.SetCornerRadius(windows_numerics::Vector2 { X: q, Y: q });
+        if let Ok(c) = self.gfx.compositor.CreateGeometricClipWithGeometry(&clip) {
+            let _ = root.SetClip(&c);
+        }
+        if root.Children().and_then(|ch| ch.InsertAtTop(&layer.visual)).is_err() {
+            return false;
+        }
+        if self.panels.Children().and_then(|ch| ch.InsertAtTop(&root)).is_err() {
+            return false;
+        }
+        let _ = dir;
+        self.win_flight = Some(WinFlight { id: id.to_string(), flight, started: Instant::now(), dur, root, body: layer, clip, at: None });
+        self.place_flight();
+        true
+    }
+    fn place_flight(&mut self) -> bool {
+        let Some(f) = &mut self.win_flight else { return false };
+        let total = f.dur.as_secs_f32().max(0.001);
+        let t = (Instant::now().saturating_duration_since(f.started).as_secs_f32() / total).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            return false;
+        }
+        let (r, o) = f.flight.at(t);
+        if f.at == Some((r, o)) {
+            return true;
+        }
+        f.at = Some((r, o));
+        let _ = f.root.SetOffset(windows_numerics::Vector3 { X: r.x, Y: r.y, Z: 0.0 });
+        let _ = f.root.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
+        // The card keeps its corners: the clip follows the size, the layer is stretched to it.
+        let _ = f.clip.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
+        let q = (10.0 * self.scale).min(r.w / 2.0).min(r.h / 2.0);
+        let _ = f.clip.SetCornerRadius(windows_numerics::Vector2 { X: q, Y: q });
+        let _ = f.root.SetOpacity(o);
+        let _ = f.body.visual.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
+                true
+    }
+    /// Called every tick: follow the icon if the bar was rearranged, stop at once if its cell is gone.
+    /// Returns when the flight next needs to be looked at (`None` when there is none).
+    pub fn tick_flights(&mut self, st: &State) -> Option<Instant> {
+        let id = self.win_flight.as_ref()?.id.clone();
+        let Some(cell) = self.cell(st, &id) else {
+            // The app has no cell here any more: the flight ends where it is, with no jump anywhere.
+            self.end_window_flight();
+            return None;
+        };
+        let k = self.scale;
+        let off = (self.m.x as f32, self.m.y as f32);
+        let c = cell.scale(k).offset(-off.0, -off.1);
+        let f = self.win_flight.as_mut().unwrap();
+        f.flight.retarget(c);
+        if !self.place_flight() {
+            self.end_window_flight();
+            return None;
+        }
+        // A frame is looked at every 16 ms for the length of the flight: nothing is left running in idle.
+        Some(Instant::now() + Duration::from_millis(16))
+    }
+    pub fn end_window_flight(&mut self) {
+        if let Some(f) = self.win_flight.take() {
+            let _ = self.panels.Children().and_then(|c| c.Remove(&f.root));
+            let _ = f.body.visual.SetOpacity(0.0);
+        }
+    }
+
     /// Something has landed in an island: it gives way for a moment.
     pub fn land(&self, i: Island, motion: Motion) {
         if let Some(s) = self.surface(Slot::Bar(i)).filter(|_| !motion.reduced && self.side.shows(i)) {
