@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.2
+
+### New
+
+- The Settings panel can be dragged by its title to wherever it suits: it stays there between redraws and page changes, never leaves the screen or goes under the bar, and Escape during a drag puts it back.
+
+### Changed
+
+- Polish is gone from the interface: English and Russian only. A config saved with language = "pl" falls back to Automatic and keeps every other setting.
+
+### Fixed
+
+- Dates are read strictly: 2026-01-01junk and other trailing text is no longer taken as a date.
+- A broken or extreme repeat rule in a calendar (huge INTERVAL, COUNT or UNTIL) no longer crashes the shell or runs on without a bound.
+- The taskbar marker is kept until the taskbar is actually back, so a slow Explorer or a crash cannot leave the taskbar hidden.
+- Clipboard text and pictures are size-checked before anything is copied, so a huge block cannot make Smooth allocate without limit.
+- Keyboard layout and window colouring are only polled while they are on screen.
+
 ## 0.6.1
 
 ### New

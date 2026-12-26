@@ -95,6 +95,33 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
 
+/// The strip the bar keeps on its edge (`STRIP`), top and bottom of the usable area, in units of the interface.
+fn work_area(st: &State, ctx: Ctx) -> (f32, f32) {
+    match st.cfg.bar.edge {
+        Edge::Bottom => (MARGIN, ctx.h - STRIP),
+        Edge::Top => (STRIP, ctx.h - MARGIN),
+    }
+}
+
+/// A panel of size `s` at `x`,`y`, kept wholly inside the screen and clear of the bar. It never disappears off screen.
+pub fn clamp_panel(st: &State, ctx: Ctx, s: (f32, f32), x: f32, y: f32) -> Rect {
+    let (top, bottom) = work_area(st, ctx);
+    let w = s.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
+    let h = s.1.min((bottom - top).max(1.0));
+    let x = x.clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
+    let y = y.clamp(top, (bottom - h).max(top));
+    rect(x.round(), y.round(), w, h)
+}
+
+/// Settings: the middle of the screen until the user drags it, then where they left it on that screen.
+pub fn settings(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let base = middle(ctx, s);
+    match st.panel_pos {
+        Some((monitor, (dx, dy))) if monitor == ctx.monitor => clamp_panel(st, ctx, s, base.x + dx, base.y + dy),
+        _ => clamp_panel(st, ctx, s, base.x, base.y),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +226,50 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    /// Settings starts in the middle, follows the drag on its own screen, and never leaves the screen or the bar.
+    #[test]
+    fn settings_panel_drags_and_stays_on_screen() {
+        let (ctx, mut st) = screen(1000.0, 700.0);
+        let size = (880.0, 620.0);
+        let base = settings(&st, ctx, size);
+        let mid = middle(ctx, size);
+        // In the middle until moved; on a screen this short the middle dips under the bar and is lifted to clear it.
+        assert_eq!((base.x, base.w, base.h), (mid.x, mid.w, mid.h), "centred horizontally until moved");
+        assert!(base.bottom() <= ctx.h - STRIP && base.y >= MARGIN, "wholly clear of the bar until moved");
+        // A drag by (40, -30) keeps the panel there on the next redraw.
+        st.panel_pos = Some((ctx.monitor, (40.0, 0.0)));
+        let moved = settings(&st, ctx, size);
+        assert_eq!((moved.x, moved.y), (base.x + 40.0, base.y), "the offset from the middle is kept");
+        // Thrown far past the right and top edges: clamped, wholly on screen and clear of the bottom bar.
+        st.panel_pos = Some((ctx.monitor, (5000.0, -5000.0)));
+        let far = settings(&st, ctx, size);
+        assert_eq!((far.right(), far.y), (ctx.w - MARGIN, MARGIN));
+        st.panel_pos = Some((ctx.monitor, (-5000.0, 5000.0)));
+        let low = settings(&st, ctx, size);
+        assert_eq!((low.x, low.bottom()), (MARGIN, ctx.h - STRIP));
+        assert!(low.bottom() <= ctx.h - STRIP, "never under the bottom bar");
+        // With the bar at the top the free area starts below it.
+        st.cfg.bar.edge = Edge::Top;
+        let low = settings(&st, ctx, size);
+        assert_eq!(low.bottom(), ctx.h - MARGIN);
+        st.panel_pos = Some((ctx.monitor, (-5000.0, -5000.0)));
+        assert_eq!(settings(&st, ctx, size).y, STRIP);
+        // Another monitor does not inherit the place of this one.
+        st.panel_pos = None;
+        let untouched = settings(&st, ctx, size);
+        st.panel_pos = Some((42, (40.0, -30.0)));
+        assert_eq!(settings(&st, ctx, size), untouched);
+        // A small screen: the panel shrinks to fit and still sits inside.
+        let (small, _) = screen(400.0, 300.0);
+        let s = (880.0, 620.0);
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let r = clamp_panel(&st, small, s, -100.0, 900.0);
+            assert!(r.x >= MARGIN && r.right() <= small.w - MARGIN, "{edge:?}: {r:?}");
+            assert!(r.y >= MARGIN && r.bottom() <= small.h - MARGIN, "{edge:?}: {r:?}");
+            assert!(r.w <= small.w - 2.0 * MARGIN && r.h <= small.h - STRIP - MARGIN, "{edge:?}: {r:?}");
         }
     }
     #[test]

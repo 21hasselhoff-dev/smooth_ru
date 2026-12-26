@@ -16,6 +16,8 @@ pub const H: f32 = 620.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
+/// Marks the header spot that drags the panel.
+pub const PANEL_DRAG: &str = "panel:";
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
@@ -63,6 +65,10 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    // The title is the handle: the whole header beside the close button drags the panel.
+    let grip = ui.spot(head, tr("Move the panel"), 12.0, Act::None);
+    grip.glow = None;
+    grip.drag = Some(PANEL_DRAG.into());
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -191,7 +197,7 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "Русский" => Lang::Ru));
+            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Русский" => Lang::Ru));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
@@ -358,17 +364,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
-                    let sub = format!(
-                        "{} {}",
-                        tr("Found:"),
-                        plural(
-                            n as u64,
-                            "account with limits",
-                            "accounts with limits",
-                            ["konto z limitami", "konta z limitami", "kont z limitami"],
-                            ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]
-                        )
-                    );
+                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]));
                     l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
                 }
                 None => {
@@ -385,13 +381,7 @@ fn rows(l: &mut List, p: Page) {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
                     Some(0) => tr("No limits in there").to_string(),
-                    Some(n) => plural(
-                        *n as u64,
-                        "account with limits",
-                        "accounts with limits",
-                        ["konto z limitami", "konta z limitami", "kont z limitami"],
-                        ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"],
-                    ),
+                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]),
                     None => String::new(),
                 };
                 let gone = s.clone();

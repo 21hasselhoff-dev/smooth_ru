@@ -55,7 +55,18 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl, Ru });
+choice!(Lang { Auto, En, Ru });
+
+/// Smooth used to offer Polish. A saved `language = "pl"` now falls back to `Auto`, or to `En` when the main
+/// value has to fail, and the rest of the file is kept either way.
+fn lang_of(v: &toml::Value, fallback: Lang) -> Lang {
+    match v.as_str() {
+        Some("en") => Lang::En,
+        Some("ru") => Lang::Ru,
+        Some("auto") => Lang::Auto,
+        _ => fallback,
+    }
+}
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -460,6 +471,14 @@ impl Config {
             ai: section(&t, "ai"),
             files: section(&t, "files"),
         };
+        // A removed language in [general] must not cost the other keys of the section.
+        if let Some(general) = t.get("general").and_then(|v| v.as_table()) {
+            if let Some(v) = general.get("language") {
+                if v.as_str().is_some_and(|s| !matches!(s, "auto" | "en" | "ru")) {
+                    c.general.language = lang_of(v, c.general.language);
+                }
+            }
+        }
         c.repair();
         c
     }
@@ -563,6 +582,21 @@ mod tests {
     fn limits_count_down_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+    }
+    /// `language = "pl"` from an older Smooth: no crash, other settings intact, language falls back to Auto.
+    #[test]
+    fn a_saved_polish_language_falls_back_and_keeps_the_rest() {
+        let c = Config::parse("[general]\nlanguage = \"pl\"\nname = \"Ola\"\nsize = \"large\"\nweek_starts_monday = false\n[look]\ntint = 0.5\n");
+        assert_eq!(c.general.language, Lang::Auto);
+        assert_eq!((c.general.name.as_str(), c.general.size, c.general.week_starts_monday), ("Ola", Size::Large, false));
+        assert_eq!(c.look.tint, 0.5);
+        assert!(!toml::to_string_pretty(&c).unwrap().contains("\"pl\""));
+        assert_eq!(Config::parse("[general]\nlanguage = \"ru\"\n").general.language, Lang::Ru);
+        assert_eq!(Config::parse("[general]\nlanguage = \"en\"\n").general.language, Lang::En);
+        assert_eq!(Config::parse("[general]\nlanguage = \"polski\"\nname = \"Ola\"\n").general.name, "Ola");
+        assert_eq!(Config::parse("[general]\nlanguage = \"pl\"\n").general.language, Lang::Auto);
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
     }
     #[test]
     fn a_broken_file_is_kept() {

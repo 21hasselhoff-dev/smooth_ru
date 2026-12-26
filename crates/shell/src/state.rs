@@ -549,6 +549,10 @@ pub struct State {
     /// What Windows is set to now, as the settings of Windows show it.
     pub winset: os::system::WindowsSettings,
     pub about: os::files::About,
+    /// Where the user dragged the Settings panel, in units of the interface on `panel_monitor`, as the offset
+    /// of its centre from the centre of the screen. The panel stays there between redraws, page changes and
+    /// openings. `None`: in the middle, as it starts.
+    pub panel_pos: Option<(isize, (f32, f32))>,
 }
 
 impl State {
@@ -635,6 +639,7 @@ impl State {
             files: FileState { asc: true, ..Default::default() },
             winset: os::system::settings(),
             about: os::files::about(),
+            panel_pos: None,
         }
     }
     pub fn today(&self) -> Date {

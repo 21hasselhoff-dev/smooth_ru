@@ -458,9 +458,38 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Whether any bar of Smooth is really on screen now.
+    fn bar_visible(&self) -> bool {
+        self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here)
+    }
+    /// Whether the keyboard layout is on show anywhere: in the status island, or in Windows settings.
+    fn wants_layout(&self) -> bool {
+        if !self.visible || self.game {
+            return false;
+        }
+        let shown = |p: &What| *p == What::System(SysPage::Language);
+        self.shown.panel.as_ref().is_some_and(|p| shown(&p.what))
+            || self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| b.1.what == What::Island(Island::Status) && s.side.shows(Island::Status)))
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let bar = self.bar_visible();
+        // Keyboard layout: polled only while the status island or the language page is on screen.
+        if self.wants_layout() {
+            if !self.waiting(Tick::Layout) {
+                self.after(Tick::Layout, 250);
+            }
+        } else {
+            self.cancel(Tick::Layout);
+        }
+        // Window colouring: only while a bar is visible; restarted here the moment one comes back.
+        if self.bar_visible() {
+            if !self.waiting(Tick::Chrome) {
+                self.after(Tick::Chrome, 800);
+            }
+        } else if self.waiting(Tick::Chrome) {
+            self.cancel(Tick::Chrome);
+        }
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -666,27 +695,36 @@ impl App {
             Tick::TrayClick => self.tray_click = None,
             Tick::TrayMenu => self.tray_foreground(true),
             Tick::Layout => {
-                let now = os::keyboard::active();
-                let all = os::keyboard::installed();
-                if now != self.st.layout || all != self.st.layouts {
-                    self.st.layout = now;
-                    self.st.layouts = all;
-                    self.dirty |= topic::CLOCK;
+                // The keyboard layout is only on show in the status island and in Windows settings. When neither
+                // is on screen this tick is not scheduled at all (see `demand`), so a hidden or game-covered bar
+                // costs nothing for it.
+                if self.wants_layout() {
+                    let now = os::keyboard::active();
+                    let all = os::keyboard::installed();
+                    if now != self.st.layout || all != self.st.layouts {
+                        self.st.layout = now;
+                        self.st.layouts = all;
+                        self.dirty |= topic::CLOCK;
+                    }
+                    // Quick enough to follow Alt+Shift or the tray of Windows.
+                    self.after(Tick::Layout, 250);
                 }
-                // Quick enough to follow Alt+Shift or the tray of Windows.
-                self.after(Tick::Layout, 250);
             }
             Tick::Chrome => {
-                if self.st.cfg.look.all_windows {
-                    os::chrome::follow(&self.st.windows_style());
-                    // Explorer and Settings take dark or light from Windows, not from Smooth.
-                    os::chrome::apps_theme(Some(self.st.pal.dark));
-                } else {
-                    os::chrome::release();
-                    os::chrome::apps_theme(None);
+                // While Smooth is hidden, behind a game, or has no bar on any screen, there is nobody to colour for.
+                // `demand` schedules this again as soon as a bar is visible.
+                if self.bar_visible() {
+                    if self.st.cfg.look.all_windows {
+                        os::chrome::follow(&self.st.windows_style());
+                        // Explorer and Settings take dark or light from Windows, not from Smooth.
+                        os::chrome::apps_theme(Some(self.st.pal.dark));
+                        // New windows come and go; a short wait keeps them in step.
+                        self.after(Tick::Chrome, 800);
+                    } else {
+                        os::chrome::release();
+                        os::chrome::apps_theme(None);
+                    }
                 }
-                // New windows come and go; a short wait keeps them in step.
-                self.after(Tick::Chrome, 800);
             }
         }
     }
@@ -1670,6 +1708,10 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        if matches!(self.grab, crate::input::Grab::Panel { .. }) {
+            self.grab = crate::input::Grab::None;
+            win::capture(None);
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;

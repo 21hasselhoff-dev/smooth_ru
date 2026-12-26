@@ -74,12 +74,12 @@ impl Zone {
     }
     /// What its clocks show at a moment in UTC.
     fn clock(&self, utc: i64) -> i64 {
-        utc + self.ahead(self.changes.partition_point(|c| c.0 <= utc))
+        utc.saturating_add(self.ahead(self.changes.partition_point(|c| c.0 <= utc)))
     }
     /// The moment in UTC when its clocks show `t`. When they are put back that happens twice, and the first time counts.
     /// When they are put forward some times never come, and are taken as if the clocks had not changed yet.
     fn utc(&self, t: i64) -> i64 {
-        t - self.ahead(self.changes.partition_point(|c| c.0 + c.1.max(c.2) <= t))
+        t.saturating_sub(self.ahead(self.changes.partition_point(|c| c.0.saturating_add(c.1.max(c.2)) <= t)))
     }
 }
 
@@ -106,7 +106,7 @@ fn zones(text: &str, hi: i64) -> Vec<Zone> {
             }
             let (Some(from), Some(to), Some((start, _))) = (from, to, start) else { continue };
             // The clocks still show the old time when they change.
-            let mut add = |t: i64| zone.changes.push((t - from, from, to));
+            let mut add = |t: i64| zone.changes.push((t.saturating_sub(from), from, to));
             dates.iter().for_each(|d| add(d.0));
             repeat(rule, start, i64::MIN, hi, &|u| u + from, &mut add);
         }
@@ -125,10 +125,11 @@ fn stamp(v: &str, to_local: &dyn Fn(i64) -> i64) -> Option<(i64, bool)> {
     if !(1..=12).contains(&d.m) || d.d == 0 || d.d > d.month_len() {
         return None;
     }
+    let day = d.days().checked_mul(DAY)?;
     if v.len() < 15 {
-        return Some((d.days() * DAY, true));
+        return Some((day, true));
     }
-    let t = d.days() * DAY + n(9, 11)? * 3600 + n(11, 13)? * 60 + n(13, 15)?;
+    let t = day.checked_add(n(9, 11)? * 3600)?.checked_add(n(11, 13)? * 60)?.checked_add(n(13, 15)?)?;
     Some((if v.ends_with('Z') { to_local(t) } else { t }, false))
 }
 
@@ -210,7 +211,8 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             continue;
         }
         let start = here(first, zone);
-        let len = (r.end.or(r.length.map(|l| start + l)).unwrap_or(start + if all_day { DAY } else { 0 }) - start).max(0);
+        let end = r.end.or(r.length.and_then(|l| start.checked_add(l))).unwrap_or(start.saturating_add(if all_day { DAY } else { 0 }));
+        let len = end.saturating_sub(start).max(0);
         let mut push = |t: i64| {
             let s = here(t, zone);
             let gone = r.skip.contains(&s) || r.recurrence_id.is_none() && moved.iter().any(|m| m.0 == r.uid && m.1 == s);
@@ -231,10 +233,18 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
 
 /// The times are by the clocks the rule goes by, and `to_local` turns UTC seconds into those.
 fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i64, push: &mut dyn FnMut(i64)) {
+    /// Years away from the start that a recurrence may reach. 200 years of daily events is already more than enough.
+    const SPAN: i64 = 200 * 366;
+    const LAST_YEAR: i64 = 100_000;
     let get = |k: &str| rule.split(';').find_map(|p| p.split_once('=').filter(|x| x.0 == k).map(|x| x.1));
-    let step = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).max(1);
-    let mut left = get("COUNT").and_then(|v| v.parse::<i64>().ok()).unwrap_or(i64::MAX);
-    let until = get("UNTIL").and_then(|v| stamp(v, to_local)).map(|(t, day)| if day { t + DAY - 1 } else { t }).unwrap_or(i64::MAX);
+    // A bad or extreme INTERVAL is not a reason to wrap around or panic: it is a rule this reader will not follow.
+    let step = match get("INTERVAL").and_then(|v| v.parse::<i64>().ok()) {
+        Some(s) if s < 1 => 1,
+        Some(s) => s.min(SPAN),
+        None => 1,
+    };
+    let mut left = get("COUNT").and_then(|v| v.parse::<i64>().ok()).unwrap_or(i64::MAX).max(0);
+    let until = get("UNTIL").and_then(|v| stamp(v, to_local)).map(|(t, day)| if day { t.checked_add(DAY - 1).unwrap_or(i64::MAX) } else { t }).unwrap_or(i64::MAX);
     let (d0, tod) = (Date::of(start), start.rem_euclid(DAY));
     let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
     let by: Vec<(i64, usize)> = get("BYDAY")
@@ -271,7 +281,8 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         days.into_iter().zip(1..).filter(|(_, i)| places.is_empty() || places.contains(i) || places.contains(&(i - n - 1))).map(|d| d.0).collect()
     };
     let mut emit = |d: Date| -> bool {
-        let t = d.days() * DAY + tod;
+        // A date whose time does not fit in i64 is far outside any asked range: stop, never wrap.
+        let Some(t) = d.days().checked_mul(DAY).and_then(|x| x.checked_add(tod)) else { return false };
         if t < start {
             return true;
         }
@@ -286,34 +297,47 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
     };
     // Bounded: 200 years of daily events.
     for i in 0..73_000i64 {
-        let k = i * step;
+        let Some(k) = i.checked_mul(step) else { break };
+        if k > SPAN {
+            break;
+        }
         let go = match freq {
             // A daily rule with weekdays keeps to them: "every weekday" is `FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR` in some programs.
             "DAILY" => {
-                let d = d0.add(k);
+                let Some(d) = d0.checked_add(k) else { break };
                 if by.is_empty() || by.iter().any(|b| b.1 == d.weekday()) {
                     emit(d)
                 } else {
-                    d.days() * DAY < hi
+                    d.days().checked_mul(DAY).is_some_and(|x| x < hi)
                 }
             }
-            "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
+            "WEEKLY" if by.is_empty() => match k.checked_mul(7).and_then(|x| d0.checked_add(x)) {
+                Some(d) => emit(d),
+                None => false,
+            },
             "WEEKLY" => {
-                let mon = d0.week_start(true).add(7 * k);
+                let Some(mon) = k.checked_mul(7).and_then(|x| d0.week_start(true).checked_add(x)) else { break };
                 let mut days: Vec<usize> = by.iter().map(|b| b.1).collect();
                 days.sort();
                 days.into_iter().all(|w| emit(mon.add(w as i64)))
             }
             "MONTHLY" => {
-                let first = Date { d: 1, ..d0 }.add_months(k as i32);
-                first.days() * DAY < hi && fitting(&[first]).into_iter().all(&mut emit)
+                let (Some(k), true) = (i32::try_from(k).ok(), d0.y as i64 + k <= LAST_YEAR) else { break };
+                let first = Date { d: 1, ..d0 }.add_months(k);
+                first.days().checked_mul(DAY).is_some_and(|x| x < hi) && fitting(&[first]).into_iter().all(&mut emit)
             }
             // "The fourth Thursday of November". Time zones say in the same way when their clocks change.
             "YEARLY" if !months.is_empty() => {
+                if d0.y as i64 + k > LAST_YEAR {
+                    break;
+                }
                 let firsts: Vec<Date> = months.iter().map(|&m| Date { y: d0.y + k as i32, m: m as u8, d: 1 }).collect();
-                firsts[0].days() * DAY < hi && fitting(&firsts).into_iter().all(&mut emit)
+                firsts[0].days().checked_mul(DAY).is_some_and(|x| x < hi) && fitting(&firsts).into_iter().all(&mut emit)
             }
             "YEARLY" => {
+                if d0.y as i64 + k > LAST_YEAR {
+                    break;
+                }
                 let d = Date { y: d0.y + k as i32, ..d0 };
                 if d.d <= d.month_len() {
                     emit(d)
@@ -473,6 +497,50 @@ mod tests {
         assert_eq!(len("DTSTART:20261222T090000\r\nDTEND:20261222T100000\r\nDURATION:PT5H"), [60], "DTEND wins");
         for bad in ["P1M", "PT", "P", "-PT1H", "PT1H5", "PTXH"] {
             assert_eq!(len(&format!("DTSTART:20261222T090000\r\nDURATION:{bad}")), [0], "{bad}");
+        }
+    }
+    /// An extreme or broken RRULE ends the series instead of panicking on overflow or running forever.
+    #[test]
+    fn extreme_recurrence_is_bounded() {
+        let run = |rule: &str, from: Date, days: i64| -> Vec<String> {
+            let body = format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261224T100000\nRRULE:{rule}\nEND:VEVENT");
+            list(&body, from, days).into_iter().filter(|e| e.1.starts_with("2026-12-24 10:00") || !e.1.is_empty()).map(|e| e.1).collect()
+        };
+        let day = Date::new(2026, 12, 24);
+        // The reproduced case: INTERVAL=i64::MAX used to panic with "attempt to add with overflow". The start itself
+        // still happens; the next one is beyond any calendar and ends the series.
+        assert_eq!(run("FREQ=DAILY;INTERVAL=9223372036854775807", day, 1), ["2026-12-24 10:00"]);
+        assert_eq!(run("FREQ=DAILY;INTERVAL=9223372036854775807;COUNT=9223372036854775807", day, 800), ["2026-12-24 10:00"]);
+        // Zero and negative intervals mean every step, not an endless loop.
+        assert_eq!(run("FREQ=DAILY;INTERVAL=0;COUNT=2", day, 5), ["2026-12-24 10:00", "2026-12-25 10:00"]);
+        assert_eq!(run("FREQ=DAILY;INTERVAL=-7;COUNT=2", day, 5), ["2026-12-24 10:00", "2026-12-25 10:00"]);
+        // A large but usable step is followed only as far as the asked range goes: the start and one step after it.
+        assert_eq!(run("FREQ=DAILY;INTERVAL=1000000;COUNT=100", day, 1_000_000).len(), 2);
+        // A weekly rule with BYDAY reaches its weekdays inside the first week, so the start is not the only face of it.
+        // What matters is that no series runs away or panics.
+        for freq in ["WEEKLY", "MONTHLY", "YEARLY"] {
+            for n in [
+                run(&format!("FREQ={freq};INTERVAL=9223372036854775807"), day, 800).len(),
+                run(&format!("FREQ={freq};INTERVAL=9223372036854775807;COUNT=9223372036854775807"), day, 800).len(),
+                run(&format!("FREQ={freq};INTERVAL=4611686018427387904;BYDAY=MO;BYMONTH=1;BYMONTHDAY=1"), day, 800).len(),
+            ] {
+                assert!(n <= 7, "{freq}: {n}");
+            }
+            let wide = run(&format!("FREQ={freq};INTERVAL=9223372036854775807;COUNT=9223372036854775807"), day, 100_000);
+            assert!(wide.iter().all(|e| e.starts_with("2026-12-")), "{freq}: {wide:?}");
+        }
+        // Huge COUNT and UNTIL must not turn into a long loop: the 200-year bound holds.
+        assert!(run("FREQ=DAILY;COUNT=9223372036854775807", day, 100_000).len() <= 73_000);
+        assert!(run("FREQ=DAILY;UNTIL=99991231T235959;COUNT=9223372036854775807", day, 100_000).len() <= 73_000);
+        // 100 000 days asked; a yearly series stops at the end of the asked range, never at year 99 999.
+        let years = run("FREQ=YEARLY;UNTIL=99991231T235959", day, 100_000);
+        assert!(years.len() <= 275 && years.iter().all(|e| e.starts_with("20") || e.starts_with("21") || e.starts_with("22")));
+        assert_eq!(years.first().map(String::as_str), Some("2026-12-24 10:00"));
+        assert!(run("FREQ=MONTHLY;INTERVAL=9223372036854775807;COUNT=0", day, 800).is_empty());
+        // Extreme dates in the calendar itself do not crash the reader.
+        for v in ["DTSTART:00010101T000000", "DTSTART:99991231T235959", "DTSTART:99991231", "DTSTART:9223372036854775807", "DTSTART:-00010101T000000"] {
+            let body = format!("BEGIN:VEVENT\nSUMMARY:x\n{v}\nRRULE:FREQ=DAILY;INTERVAL=9223372036854775807\nEND:VEVENT");
+            let _ = list(&body, Date::new(2026, 1, 1), 2);
         }
     }
     #[test]

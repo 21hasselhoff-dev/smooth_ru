@@ -335,7 +335,7 @@ fn foot(ui: &mut Ui, r: Rect) {
     let st = ui.st;
     let c = ui.c;
     let n = listed(st).len();
-    let items = plural(n as u64, "item", "items", ["element", "elementy", "elementów"], ["элемент", "элемента", "элементов"]);
+    let items = plural(n as u64, "item", "items", ["элемент", "элемента", "элементов"]);
     ui.text(&items, rect(r.x, r.y, 160.0, r.h), 11.5, 400, c.faint);
     if let Some(clip) = &st.files.clip {
         let name = clip.paths.first().map(|p| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();

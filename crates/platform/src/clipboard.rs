@@ -56,6 +56,9 @@ pub fn watch(h: isize) {
 
 /// More than this is not something to keep a note of.
 const LONGEST: usize = 200_000;
+/// A picture bigger than this is not copied off the clipboard at all: a hostile or broken program must not be able
+/// to make Smooth allocate without limit. The largest screens are well under it.
+const MOST_PIXELS: usize = 64 * 1024 * 1024;
 /// The name under which programs leave a picture as a PNG file.
 const PNG: PCWSTR = w!("PNG");
 
@@ -63,20 +66,25 @@ const PNG: PCWSTR = w!("PNG");
 /// # Safety
 /// `g` must be a live handle.
 pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
-    let b = unsafe { copy(g) }?;
+    let b = unsafe { copy(g, LONGEST * 2) }?;
     let t = crate::util::text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>());
     (!t.trim().is_empty() && t.len() < LONGEST).then_some(t)
 }
 fn bytes(format: u32) -> Option<Vec<u8>> {
-    unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0)) }
+    unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0), MOST_PIXELS) }
 }
-unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
+/// A copy of the block, unless it is larger than `most` bytes: the size is checked before anything is allocated.
+unsafe fn copy(g: HGLOBAL, most: usize) -> Option<Vec<u8>> {
     unsafe {
+        let size = GlobalSize(g);
+        if size == 0 || size > most {
+            return None;
+        }
         let p = GlobalLock(g) as *const u8;
         if p.is_null() {
             return None;
         }
-        let v = std::slice::from_raw_parts(p, GlobalSize(g)).to_vec();
+        let v = std::slice::from_raw_parts(p, size).to_vec();
         let _ = GlobalUnlock(g);
         Some(v)
     }

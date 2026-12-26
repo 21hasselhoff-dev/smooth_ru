@@ -44,6 +44,14 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The Settings panel, taken by its header: how far the pointer held it from its corner, and where the panel
+    /// was before the drag, so that Escape can put it back.
+    Panel {
+        /// Where on the panel the pointer held it, in units of the interface.
+        x: f32,
+        y: f32,
+        home: Option<(isize, (f32, f32))>,
+    },
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -55,6 +63,8 @@ const FILE_DRAG: f32 = 6.0;
 const TRAY_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// The header of Settings is picked up after this much travel.
+const PANEL_DRAG: f32 = 3.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -172,6 +182,16 @@ impl App {
                             let _ = crate::take::start(&self.link, crate::take::Load::Files(vec![path]));
                         }
                     }
+                    // Settings by its header. The header only drags the panel; clicks on it do nothing else.
+                    (Slot::Sheet, Some(key)) if far > PANEL_DRAG && key.starts_with(crate::views::settings::PANEL_DRAG) => {
+                        let (place, px, py) = (*place, *px, *py);
+                        let Some(s) = self.screens[n].surface(Slot::Sheet) else { return };
+                        let (dx, dy) = ((px - s.rect.x).max(0.0), (py - s.rect.y).max(0.0));
+                        self.feel(n, Slot::Sheet, place, None);
+                        util::pressed(VK_ESCAPE);
+                        self.grab = Grab::Panel { x: dx, y: dy, home: self.st.panel_pos };
+                        self.drag_panel(n, x, y);
+                    }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
@@ -202,7 +222,35 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Panel { .. } => self.drag_panel(n, x, y),
             Grab::Window => {}
+        }
+    }
+
+    /// The Settings panel follows the pointer, kept inside the screen and clear of the bar.
+    fn drag_panel(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::Panel { x: gx, y: gy, home } = self.grab else { return };
+        let ctx = self.screens[n].ctx;
+        let Some(s) = self.screens[n].surface(Slot::Sheet) else {
+            self.grab = Grab::None;
+            win::capture(None);
+            return;
+        };
+        // Escape leaves it where it was.
+        if util::pressed(VK_ESCAPE) {
+            self.st.panel_pos = home;
+            self.grab = Grab::None;
+            win::capture(None);
+            self.dirty |= topic::VIEW;
+            return;
+        }
+        let size = (s.rect.w, s.rect.h);
+        let base = crate::layout::middle(ctx, size);
+        let at = crate::layout::clamp_panel(&self.st, ctx, size, x - gx, y - gy);
+        let pos = (at.x - base.x, at.y - base.y);
+        if self.st.panel_pos != Some((self.screens[n].m.id, pos)) {
+            self.st.panel_pos = Some((self.screens[n].m.id, pos));
+            self.dirty |= topic::VIEW;
         }
     }
 
@@ -546,6 +594,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Text(..) => {}
+            // The capture is gone, so the panel stays where the last move left it; nothing to finish.
+            Grab::Panel { .. } => self.dirty |= topic::VIEW,
         }
     }
 
@@ -811,6 +861,16 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        // Escape during a drag of Settings puts the panel back where it was and keeps it open.
+        if k == VK_ESCAPE {
+            if let Grab::Panel { home, .. } = self.grab {
+                self.st.panel_pos = home;
+                self.grab = Grab::None;
+                win::capture(None);
+                self.dirty |= topic::VIEW;
+                return;
+            }
+        }
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),

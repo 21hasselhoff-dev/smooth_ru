@@ -272,7 +272,7 @@ fn rows(l: &mut List, p: SysPage) {
             l.info(tr("Memory"), &format!("{} {} / {}", bytes(a.ram_free_mb << 20), tr("free"), bytes(a.ram_total_mb << 20)));
             let mons = smooth_platform::util::monitors();
             let text = mons.iter().map(|m| format!("{}×{} · {}%", m.w, m.h, (m.scale * 100.0).round() as u32)).collect::<Vec<_>>().join(", ");
-            l.info(tr("Screens"), &format!("{} · {}", plural(mons.len() as u64, "screen", "screens", ["ekran", "ekrany", "ekranów"], ["экран", "экрана", "экранов"]), text));
+            l.info(tr("Screens"), &format!("{} · {}", plural(mons.len() as u64, "screen", "screens", ["экран", "экрана", "экранов"]), text));
             l.section(tr("Power"));
             for plan in &st.plans {
                 let id = plan.id;
@@ -327,13 +327,7 @@ fn rows(l: &mut List, p: SysPage) {
             let q = st.draft(Field::SysSearch).trim().to_string();
             let apps: Vec<_> = st.apps.iter().filter(|a| smooth_core::files::matches(&a.name, &q)).collect();
             let n = apps.len();
-            l.section(&plural(
-                n as u64,
-                "app installed",
-                "apps installed",
-                ["zainstalowana aplikacja", "zainstalowane aplikacje", "zainstalowanych aplikacji"],
-                ["установленное приложение", "установленных приложения", "установленных приложений"],
-            ));
+            l.section(&plural(n as u64, "app installed", "apps installed", ["установленное приложение", "установленных приложения", "установленных приложений"]));
             if apps.is_empty() {
                 l.info(tr("Nothing found"), &q);
             }
@@ -361,7 +355,7 @@ fn rows(l: &mut List, p: SysPage) {
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section(tr("Language"));
-            l.pick(tr("Language of Smooth"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "Русский" => Lang::Ru));
+            l.pick(tr("Language of Smooth"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Русский" => Lang::Ru));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.section(tr("Keyboard layouts"));
             l.button(tr("Next layout"), tr("Switches the layout of the window in front"), tr("Switch"), Act::NextLayout);

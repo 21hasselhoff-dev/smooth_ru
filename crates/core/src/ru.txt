@@ -634,3 +634,4 @@ User Accounts = Учётные записи
 Appearance and Personalisation = Оформление и персонализация
 Clock and Region = Часы и регион
 Ease of Access = Специальные возможности
+Move the panel = Перетащить панель
