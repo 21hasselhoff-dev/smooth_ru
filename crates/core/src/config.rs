@@ -105,14 +105,29 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    /// The panel on the left where tray icons can be dropped.
+    TrayDock,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+        Island::TrayDock,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::TrayDock)
     }
 }
 
@@ -192,9 +207,20 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Tray icons in the panel on the left of the status island, in the order they were put there.
+    pub tray_dock: Vec<String>,
 }
 
 impl Bar {
+    /// Put a tray icon into the left panel.
+    pub fn dock_tray(&mut self, key: &str) {
+        if !self.tray_dock.iter().any(|k| k == key) {
+            self.tray_dock.push(key.to_owned());
+        }
+    }
+    pub fn undock_tray(&mut self, key: &str) {
+        self.tray_dock.retain(|k| k != key);
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -324,7 +350,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, TrayDock, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -340,6 +366,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_dock: vec![],
         }
     }
 }
@@ -431,6 +458,11 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        // The tray panel sits just left of the clock. Bar files from before it get it too.
+        if !self.bar.order.contains(&Island::TrayDock) {
+            let at = self.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            self.bar.order.insert(at, Island::TrayDock);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -491,8 +523,17 @@ mod tests {
         c.bar.order.rotate_left(1);
         c.bar.toggle_tray_pin("guid:2222");
         c.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(c.bar.order.last(), Some(&Island::Tray));
+        assert!(c.bar.order.contains(&Island::Tray), "it keeps the place it was dragged to");
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+        // The tray panel sits left of the clock and takes icons once each.
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::TrayDock).count(), 1);
+        assert!(Config::default().bar.order.windows(2).any(|p| p == [Island::TrayDock, Island::Status]));
+        c.bar.dock_tray("guid:2222");
+        c.bar.dock_tray("guid:2222");
+        assert_eq!(c.bar.tray_dock, ["guid:2222"]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.undock_tray("guid:2222");
+        assert!(c.bar.tray_dock.is_empty());
     }
     #[test]
     fn one_bad_value_costs_one_value() {

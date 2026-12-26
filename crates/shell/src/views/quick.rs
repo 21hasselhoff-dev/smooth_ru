@@ -28,11 +28,22 @@ pub(super) fn toggle_pin(key: String) -> Act {
     Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_pin(&key)))
 }
 
+pub(super) fn undock_tray(key: String) -> Act {
+    Act::Set(Rc::new(move |cfg| cfg.bar.undock_tray(&key)))
+}
+
+/// A tray icon can be dragged into the tray panel on the left of the bar.
+pub(super) fn tray_drag_key(key: &str) -> String {
+    format!("tray:{key}")
+}
+
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
+    let key = tray_drag_key(&ui.st.tray[i].pin_key);
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
+    s.drag = Some(key);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
@@ -364,7 +375,8 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let label = tray_label(st, i);
                 let on = st.cfg.bar.tray_pins.contains(&key);
                 ui.p.fill(r, 13.0, c.card);
-                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
+                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key.clone()));
+                ui.out.spots.last_mut().unwrap().drag = Some(tray_drag_key(&key));
                 let mut row = r.inset(12.0, 0.0);
                 ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
                 row.cut_left(10.0);

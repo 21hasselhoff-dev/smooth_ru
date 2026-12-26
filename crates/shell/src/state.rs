@@ -389,6 +389,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// A tray icon is being dragged over the tray panel on the left.
+    pub tray_over: bool,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -477,6 +479,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_over: false,
             weather: None,
             towns: vec![],
             events: vec![],

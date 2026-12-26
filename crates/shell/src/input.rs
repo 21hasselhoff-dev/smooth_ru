@@ -38,6 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// A tray icon being dragged into the tray panel.
+    Tray(String),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -47,6 +49,8 @@ pub enum Grab {
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
+/// A tray icon is picked up after this much travel.
+const TRAY_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
@@ -133,6 +137,17 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (_, Some(key)) if far > TRAY_DRAG && key.starts_with("tray:") => {
+                        let (place, slot) = (*place, *slot);
+                        self.hide_tip();
+                        if matches!(slot, Slot::Bar(_)) {
+                            self.squeeze(n, slot, false);
+                        }
+                        self.feel(n, slot, place, None);
+                        let key = key["tray:".len()..].to_string();
+                        self.grab = Grab::Tray(key);
+                        self.drag_tray(n, x, y);
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
@@ -167,6 +182,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Tray(..) => self.drag_tray(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -466,6 +482,14 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::Tray(key) => {
+                let over = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::TrayDock), _)));
+                self.st.tray_over = false;
+                if over {
+                    self.set(|c| c.bar.dock_tray(&key));
+                }
+                self.dirty |= topic::TRAY | topic::ICONS;
+            }
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -493,6 +517,10 @@ impl App {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
+            }
+            Grab::Tray(..) => {
+                self.st.tray_over = false;
+                self.dirty |= topic::TRAY;
             }
             Grab::Island(..) => {
                 self.shown.held = None;
@@ -578,6 +606,14 @@ impl App {
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
+        }
+    }
+    /// While a tray icon is dragged, the tray panel lights up when the pointer is over it.
+    fn drag_tray(&mut self, n: usize, x: f32, y: f32) {
+        let over = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::TrayDock), _)));
+        if over != self.st.tray_over {
+            self.st.tray_over = over;
+            self.dirty |= topic::TRAY;
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {

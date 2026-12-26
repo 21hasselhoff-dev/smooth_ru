@@ -135,7 +135,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Apps | Island::Tray | Island::TrayDock => None,
     }
 }
 
@@ -255,6 +255,48 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+/// The tray panel on the left: icons dropped here stay on the bar. Empty, it shows where to drop.
+fn tray_dock(f: &mut Flow, st: &State, ctx: Ctx) {
+    let c = f.c;
+    let hot = st.tray_over;
+    let pins: Vec<_> = st.cfg.bar.tray_dock.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key)).collect();
+    if pins.is_empty() {
+        f.gap(5.0);
+        f.add(32.0, |ui, r| {
+            let q = r.center(30.0, 30.0);
+            if hot {
+                ui.p.fill(q, 9.0, ui.c.accent.alpha(0.32));
+            }
+            ui.p.icon(g::UP, q, 13.0, if hot { ui.c.accent } else { ui.c.dim });
+            let s = ui.spot(q, tr("Tray panel"), 11.0, Act::Open(What::Quick(Quick::Tray)));
+            s.tip = Some(tr("Tray panel").into());
+        });
+        f.gap(5.0);
+        return;
+    }
+    let slots = ((ctx.w * 0.18 / 32.0) as usize).max(2);
+    let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
+    f.gap(5.0);
+    for &i in &pins[..visible] {
+        f.add(32.0, |ui, r| {
+            let q = r.center(32.0, 32.0);
+            if hot {
+                ui.p.fill(rect(r.x, r.cy() - 16.0, r.w, 32.0), 9.0, ui.c.accent.alpha(0.32));
+            }
+            super::quick::tray_icon(ui, i, q);
+        });
+    }
+    if visible < pins.len() {
+        f.add(36.0, |ui, r| {
+            let q = r.center(36.0, 32.0);
+            ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
+            ui.spot(q, tr("Tray panel"), 11.0, Act::Open(What::Quick(Quick::Tray)));
+        });
+    }
+    f.gap(5.0);
+    let _ = c;
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -262,6 +304,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::TrayDock => return tray_dock(f, st, ctx),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {

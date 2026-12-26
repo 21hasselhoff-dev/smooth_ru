@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.5.4
+
+### New
+
+- A tray panel on the left of the clock. Drag any tray icon onto it from the list of tray icons or from the background icons, and it stays on the bar. Right-click a docked icon and choose "Remove from the panel" to take it out.
+
 ## 0.5.3
 
 ### Fixed
