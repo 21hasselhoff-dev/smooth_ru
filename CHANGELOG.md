@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.5.3
+
+### Fixed
+
+- The mark next to the clock shows the keyboard layout in use (РУС / ENG / POL and others installed in Windows), not the language of the interface. A click changes to the next layout; pointing at it lists the layouts installed in Windows.
+
 ## 0.5.2
 
 ### New

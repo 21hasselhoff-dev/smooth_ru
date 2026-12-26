@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Which keyboard layout is on in the window in front.
+    Layout,
 }
 
 struct TrayMenu {
@@ -324,7 +326,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look, Tick::Layout] {
             a.at(t, now);
         }
         a.arrived();
@@ -661,6 +663,17 @@ impl App {
             }
             Tick::TrayClick => self.tray_click = None,
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Layout => {
+                let now = os::keyboard::active();
+                let all = os::keyboard::installed();
+                if now != self.st.layout || all != self.st.layouts {
+                    self.st.layout = now;
+                    self.st.layouts = all;
+                    self.dirty |= topic::CLOCK;
+                }
+                // Quick enough to follow Alt+Shift or the tray of Windows.
+                self.after(Tick::Layout, 250);
+            }
         }
     }
 

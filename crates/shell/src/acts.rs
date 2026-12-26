@@ -54,6 +54,10 @@ impl App {
                 }
             }
             Act::Close => self.close(true),
+            Act::NextLayout => {
+                smooth_platform::keyboard::next();
+                self.after(Tick::Layout, 120);
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),

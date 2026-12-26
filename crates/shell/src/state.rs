@@ -216,6 +216,8 @@ pub enum Act {
     ClaudeSetup,
     /// Ask for a new version now.
     LookForUpdate,
+    /// Change to the next keyboard layout installed in Windows.
+    NextLayout,
     Update,
     ColorPicker,
     Quit,
@@ -369,6 +371,9 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// The keyboard layout the window in front types in, and those installed.
+    pub layout: os::keyboard::Layout,
+    pub layouts: Vec<os::keyboard::Layout>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -459,6 +464,8 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            layout: os::keyboard::active(),
+            layouts: os::keyboard::installed(),
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
