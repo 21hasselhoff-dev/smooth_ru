@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.5.1
+
+### New
+
+- The interface speaks Russian. Choose "Русский" under Settings → General → Language, or let it follow Windows.
+- Dates, plurals, numbers and quick adding work in Russian too: "Стоматолог завтра в 15:30", "1 ч 30 мин".
+- Updates come from this fork's own releases.
+
 ## 0.5.0
 
 ### New
