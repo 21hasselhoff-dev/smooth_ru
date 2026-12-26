@@ -378,6 +378,7 @@ pub fn body(ui: &mut Ui) {
                     ui.out.ring = Some((r, 13.0));
                 }
                 let s = ui.spot(r, &item.name, 13.0, Act::FileOpen(item.path.clone()));
+                s.drag = Some(format!("file:{}", item.path));
                 s.alt = Act::Open(What::Menu(Menu::FileEntry(item.path.clone())));
                 let ir = rect(r.cx() - 20.0, r.y + 10.0, 40.0, 40.0);
                 if item.folder {
@@ -400,6 +401,7 @@ pub fn body(ui: &mut Ui) {
             ui.out.ring = Some((r, 11.0));
         }
         let s = ui.spot(r, &item.name, 11.0, Act::FileOpen(item.path.clone()));
+        s.drag = Some(format!("file:{}", item.path));
         s.alt = Act::Open(What::Menu(Menu::FileEntry(item.path.clone())));
         let mut q = r.inset(9.0, 0.0);
         let ir = rect(q.x, q.cy() - 11.0, 22.0, 22.0);

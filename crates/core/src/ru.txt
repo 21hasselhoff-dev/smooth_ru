@@ -622,3 +622,15 @@ Windows animations, and the movement in Smooth = Анимации Windows и д�
 Windows, computer, memory, screens, power plans = Windows, компьютер, память, экраны, планы питания
 Wireless networks = Беспроводные сети
 report.txt instead of report = report.txt вместо report
+
+Control Panel = Панель управления
+Classic settings of Windows = Классические параметры Windows
+Open in Windows = Открыть в Windows
+System and Security = Система и безопасность
+Network and Internet = Сеть и интернет
+Hardware and Sound = Оборудование и звук
+Programs = Программы
+User Accounts = Учётные записи
+Appearance and Personalisation = Оформление и персонализация
+Clock and Region = Часы и регион
+Ease of Access = Специальные возможности

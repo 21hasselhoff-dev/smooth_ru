@@ -15,6 +15,7 @@ const ROW_RADIUS: f32 = 14.0;
 fn page(p: SysPage) -> (char, &'static str) {
     match p {
         SysPage::Home => (g::SETTINGS, tr("All settings")),
+        SysPage::Control => (g::SETTINGS, tr("Control Panel")),
         SysPage::Personalisation => (g::BRUSH, tr("Personalisation")),
         SysPage::System => (g::INFO, tr("System")),
         SysPage::Explorer => (g::FOLDER, tr("Explorer")),
@@ -222,6 +223,32 @@ fn rows(l: &mut List, p: SysPage) {
                 l.info(tr("Nothing found"), &q);
             }
         }
+        SysPage::Control => {
+            l.section(tr("System and Security"));
+            l.button(tr("System"), tr("Windows, computer, memory, screens, power plans"), tr("Open"), Act::Open(What::System(SysPage::System)));
+            l.button(tr("Windows Update"), tr("Windows Update"), tr("Open in Windows"), Act::Url("ms-settings:windowsupdate".into()));
+            l.section(tr("Network and Internet"));
+            l.button(tr("Network and internet"), tr("Wi-Fi, Bluetooth, connection"), tr("Open"), Act::Open(What::System(SysPage::Network)));
+            l.section(tr("Hardware and Sound"));
+            l.button(tr("Mouse and keyboard"), tr("Mouse speed, double click, keyboard repeat, sound"), tr("Open"), Act::Open(What::System(SysPage::Devices)));
+            l.button(tr("Display"), tr("Screens"), tr("Open in Windows"), Act::Url("ms-settings:display".into()));
+            l.button(tr("Sound devices and volume"), tr("Output, microphone and the volume of each program"), tr("Open in Windows"), Act::Url("ms-settings:sound".into()));
+            l.button(tr("Printers and scanners"), tr("Printers and scanners"), tr("Open in Windows"), Act::Url("ms-settings:printers".into()));
+            l.section(tr("Programs"));
+            l.button(tr("Apps"), tr("Installed apps and how to remove them"), tr("Open"), Act::Open(What::System(SysPage::Apps)));
+            l.section(tr("User Accounts"));
+            l.button(tr("Accounts"), tr("User, computer, start with Windows"), tr("Open"), Act::Open(What::System(SysPage::Accounts)));
+            l.section(tr("Appearance and Personalisation"));
+            l.button(tr("Personalisation"), tr("Dark mode, transparency, theme of Smooth"), tr("Open"), Act::Open(What::System(SysPage::Personalisation)));
+            l.section(tr("Clock and Region"));
+            l.button(tr("Time and language"), tr("Time, clock, language, keyboard layouts"), tr("Open"), Act::Open(What::System(SysPage::Language)));
+            l.section(tr("Ease of Access"));
+            l.button(tr("Accessibility"), tr("Animations, size of the interface"), tr("Open"), Act::Open(What::System(SysPage::Accessibility)));
+            l.section(tr("Privacy"));
+            l.button(tr("Privacy and security"), tr("What Smooth remembers and what it sends"), tr("Open"), Act::Open(What::System(SysPage::Privacy)));
+            l.section(tr("Night light"));
+            l.button(tr("Night light"), tr("Night light"), tr("Open in Windows"), Act::Url("ms-settings:nightlight".into()));
+        }
         SysPage::Personalisation => {
             l.section(tr("Windows"));
             l.switch(tr("Dark mode"), tr("Apps of Windows: Explorer, Settings and the taskbar"), ws.dark, Act::Win(WinSet::Dark));
@@ -370,6 +397,7 @@ fn rows(l: &mut List, p: SysPage) {
 fn desc(p: SysPage) -> &'static str {
     match p {
         SysPage::Home => "",
+        SysPage::Control => tr("Classic settings of Windows"),
         SysPage::Personalisation => tr("Dark mode, transparency, theme of Smooth"),
         SysPage::System => tr("Windows, computer, memory, screens, power plans"),
         SysPage::Explorer => tr("Hidden files, file name extensions"),

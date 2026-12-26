@@ -1,6 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::jobs;
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -49,6 +50,7 @@ pub enum Grab {
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
+const FILE_DRAG: f32 = 6.0;
 /// A tray icon is picked up after this much travel.
 const TRAY_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
@@ -156,6 +158,19 @@ impl App {
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
+                    }
+                    (_, Some(key)) if far > FILE_DRAG && key.starts_with("file:") => {
+                        let path = key["file:".len()..].to_string();
+                        let place = *place;
+                        let slot = *slot;
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::None;
+                        self.point(n, None);
+                        if !self.run.hands_off {
+                            let _ = crate::take::start(&self.link, crate::take::Load::Files(vec![path]));
+                        }
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -1200,6 +1215,14 @@ impl App {
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        // A drop on the Files panel lands in the folder that is open.
+        if !files.is_empty() && matches!(self.panel(), Some(What::Files)) && !self.st.files.path.is_empty() {
+            self.st.files.loading = true;
+            self.dirty |= topic::VIEW;
+            jobs::fs(&self.link, jobs::FsOp::Copy { paths: files, dest: self.st.files.path.clone() });
+            self.after(Tick::Unhover, 1200);
+            return;
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

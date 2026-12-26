@@ -100,6 +100,7 @@ impl Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SysPage {
     Home,
+    Control,
     Personalisation,
     System,
     Explorer,
@@ -112,8 +113,9 @@ pub enum SysPage {
     Privacy,
 }
 impl SysPage {
-    pub const ALL: [SysPage; 11] = [
+    pub const ALL: [SysPage; 12] = [
         SysPage::Home,
+        SysPage::Control,
         SysPage::Personalisation,
         SysPage::System,
         SysPage::Explorer,

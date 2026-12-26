@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.1
+
+### New
+
+- Files can be dragged from the Files panel into other programs, and files dropped onto the window land in the open folder.
+- A Control Panel page in Windows settings, with classic categories that open the matching Smooth page or Windows settings.
+
 ## 0.6.0
 
 ### New
