@@ -1,19 +1,19 @@
-# Changing Smooth
+# Как менять Smooth
 
-Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules must hold.
+Начните с [docs/DESIGN.md](docs/DESIGN.md): он короткий и говорит, какие правила должны соблюдаться.
 
-## Building
+## Сборка
 
-[Rust](https://rustup.rs) and the Visual Studio C++ build tools are all that is needed.
+Нужны только [Rust](https://rustup.rs) и инструменты сборки Visual Studio C++.
 
 ```
-cargo build -p smooth-shell --profile fast     builds in seconds, runs like the release
-target\fast\smooth.exe --try                   beside your taskbar, no keys taken
+cargo build -p smooth-shell --profile fast     собирается за секунды, работает как релиз
+target\fast\smooth.exe --try                   рядом с панелью задач, без перехвата клавиш
 ```
 
-Please use `--try` while working. If you do hide the taskbar and something goes wrong, `smooth --restore` brings it back.
+Пожалуйста, используйте `--try` во время работы. Если вы всё же скрыли панель задач и что-то пошло не так, `smooth --restore` вернёт её.
 
-## Before you send a change
+## Перед тем как отправить изменение
 
 ```
 cargo fmt --all
@@ -21,30 +21,26 @@ cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
 
-- Logic belongs in `core`, with a test. A bug that can be tested gets a test that failed before the fix.
-- A change to a view comes with a picture: `smooth --render home out.png`, dark and light, and once with `pl`, since Polish texts are longer.
-- Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
-- Anything near the taskbar must survive `taskkill /F` at any moment.
-- `unsafe` stays in `platform`, `compose` and the few window files of `shell`, close to the call that needs it.
-- Texts of the interface go through `tr("…")`. English is the key; Polish is in `crates/core/src/pl.txt`, one line each. Another language is
-  one more such file.
-- New dependencies need a reason. There are few on purpose.
+- Логика принадлежит `core`, с тестом. Ошибка, которую можно проверить, получает тест, который падал до исправления.
+- Изменение вида сопровождается картинкой: `smooth --render home out.png`, тёмная и светлая, и один раз с `pl`, так как польские тексты длиннее.
+- Ничего не должно работать, пока ничего не происходит. После изменения таймеров или анимаций посмотрите на процессорное время у копии в простое.
+- Всё, что рядом с панелью задач, должно пережить `taskkill /F` в любой момент.
+- `unsafe` остаётся в `platform`, `compose` и нескольких файлах окон `shell`, рядом с вызовом, которому он нужен.
+- Тексты интерфейса идут через `tr("…")`. Английский — ключ; польский лежит в `crates/core/src/pl.txt`, по одной строке. Другой язык — ещё один такой файл.
+- Новые зависимости требуют причины. Их мало намеренно.
 
-## Making a release
+## Выпуск релиза
 
-1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
-   Use headings, lists and plain sentences; the program shows nothing else.
-2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
-3. Commit, then `git tag vx.y.z` and `git push origin main vx.y.z`.
+1. Напишите раздел `## x.y.z` в начале [CHANGELOG.md](CHANGELOG.md). Это текст выпуска и то, что люди читают перед обновлением. Используйте заголовки, списки и простые предложения; программа не показывает ничего другого.
+2. Укажите ту же версию в `Cargo.toml` и запустите `cargo check`, чтобы `Cargo.lock` последовал.
+3. Сделайте коммит, затем `git tag vx.y.z` и `git push origin main vx.y.z`.
 
-[The workflow](.github/workflows/release.yml) compares the three, tests, builds and publishes. Every copy of Smooth offers the new version within six hours,
-so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
+[Рабочий процесс](.github/workflows/release.yml) сравнивает три значения, тестирует, собирает и публикует. Каждая копия Smooth предлагает новую версию в течение шести часов, так что проверьте сборку до тега. Чтобы отозвать выпуск, удалите его на GitHub и опубликуйте больший номер: никто не возвращается к меньшему.
 
-## Reporting a problem
+## Сообщение о проблеме
 
-Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If Smooth ended by itself,
-add `%LOCALAPPDATA%\Smooth\crash.txt`.
+Укажите, какая сборка Windows у вас (`winver`), сколько экранов и при каком масштабировании, и повторяется ли это с `--try`. Если Smooth завершился сам, приложите `%LOCALAPPDATA%\Smooth\crash.txt`.
 
-## Licence
+## Лицензия
 
-Contributions to `motion`, `shapes` and `compose` are under MIT or Apache-2.0, at the choice of whoever uses them; everything else is under GPL-3.0.
+Вклады в `motion`, `shapes` и `compose` — под MIT или Apache-2.0, по выбору того, кто их использует; всё остальное — под GPL-3.0.
