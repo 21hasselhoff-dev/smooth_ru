@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.3
+
+### New
+
+- A design system for Smooth: tokens, component states, motion and accessibility, with dark and light renders of the main views, in docs/DESIGN-SYSTEM.md.
+
+### Fixed
+
+- Descriptions in Settings wrap onto a second line instead of being cut off, so long Russian and English texts are shown in full.
+
 ## 0.6.2
 
 ### New
