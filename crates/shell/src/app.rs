@@ -85,6 +85,8 @@ pub enum Tick {
     TrayMenu,
     /// Which keyboard layout is on in the window in front.
     Layout,
+    /// Title bars and dark mode of other windows.
+    Chrome,
 }
 
 struct TrayMenu {
@@ -326,7 +328,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look, Tick::Layout] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look, Tick::Layout, Tick::Chrome] {
             a.at(t, now);
         }
         a.arrived();
@@ -674,6 +676,18 @@ impl App {
                 // Quick enough to follow Alt+Shift or the tray of Windows.
                 self.after(Tick::Layout, 250);
             }
+            Tick::Chrome => {
+                if self.st.cfg.look.all_windows {
+                    os::chrome::follow(&self.st.windows_style());
+                    // Explorer and Settings take dark or light from Windows, not from Smooth.
+                    os::chrome::apps_theme(Some(self.st.pal.dark));
+                } else {
+                    os::chrome::release();
+                    os::chrome::apps_theme(None);
+                }
+                // New windows come and go; a short wait keeps them in step.
+                self.after(Tick::Chrome, 800);
+            }
         }
     }
 
@@ -746,6 +760,8 @@ impl App {
             Ev::Ending => {
                 self.screen_time();
                 self.save();
+                os::chrome::release();
+                os::chrome::apps_theme(None);
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
@@ -2039,6 +2055,8 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        os::chrome::release();
+        os::chrome::apps_theme(None);
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

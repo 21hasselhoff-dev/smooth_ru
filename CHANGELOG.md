@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.5.5
+
+### New
+
+- Other windows are coloured the way Smooth is: title bars, borders and text of every open window take the colours of the current theme. Explorer and Settings switch to dark or light together with Smooth. The switch is in Settings, Appearance, "Colour all windows"; when Smooth quits, the previous look of Windows comes back.
+
 ## 0.5.4
 
 ### New
