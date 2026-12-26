@@ -3,7 +3,7 @@
 use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
-use smooth_compose::{Bitmap, Gfx, Painter};
+use smooth_compose::{Align, Bitmap, Gfx, Painter, TextStyle};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Config, Island, Lang};
@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [pl] [ru] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// `what out.png [light] [ru] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
 /// picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -36,20 +36,14 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_lang(if has("ru") {
-            Lang::Ru
-        } else if has("pl") {
-            Lang::Pl
-        } else {
-            Lang::En
-        });
+        smooth_core::i18n::set_lang(if has("ru") { Lang::Ru } else { Lang::En });
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "pl" && *a != "ru" && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "ru" && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -65,6 +59,19 @@ pub fn run(args: &[String]) -> Result<()> {
                 st
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
+        }
+        if name == "notices" {
+            // `notices out.png [light] [ru] [bar=bottom|top|hidden] [count=1|2] [long] [update] [maximized]`
+            let out = args.get(1).cloned().unwrap_or("out.png".into());
+            let bar = val("bar").unwrap_or("bottom");
+            demo_notices(&mut st, val("count").and_then(|s| s.parse().ok()).unwrap_or(1), has("long"), has("update"));
+            if bar == "hidden" {
+                st.cfg.bar.hide = smooth_core::config::Hide::Always;
+            }
+            st.cfg.bar.edge = if bar == "top" { smooth_core::config::Edge::Top } else { smooth_core::config::Edge::Bottom };
+            let (w, h, px) = notice_scene(&gfx, &st, scale, bar, has("maximized"))?;
+            os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
+            return Ok(());
         }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
@@ -83,6 +90,83 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         Ok(())
     }
+}
+
+/// Mock-up of the notification stack in the right lower corner of a monitor, with Smooth's own bar as
+/// it goes: at the bottom, at the top, or hidden. `bar="hidden"` and `maximized` stand for the two states
+/// the brief is about: the Windows taskbar is never part of the corner, and a maximised window reaches the
+/// physical lower edge. This is a still image: it proves composition, not Windows runtime behaviour.
+fn notice_scene(gfx: &Rc<Gfx>, st: &State, scale: f32, bar: &str, maximized: bool) -> Result<(u32, u32, Vec<u8>)> {
+    let _ = bar;
+    let (w, h) = (1280.0f32, 720.0f32);
+    let ctx = Ctx { apps: 6, monitor: 1, w, h };
+    let sh = &gfx.shared;
+    let pw = ((w * scale) as u32, (h * scale) as u32);
+    let px = gfx.offscreen(pw.0, pw.1, scale, |p| {
+        // Behind: the desktop, or a browser window that fills the monitor down to its very edge.
+        p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x2b3558)), (0.55, rgb(0x4a4a72)), (1.0, rgb(0x8a5a7c))], true);
+        if maximized {
+            let win = rect(0.0, 0.0, w, h);
+            p.fill(win, 0.0, if st.pal.dark { rgb(0x1b1d24) } else { rgb(0xf3f4f8) });
+            p.fill(rect(0.0, 0.0, w, 44.0), 0.0, if st.pal.dark { rgb(0x242733) } else { rgb(0xe6e8ee) });
+            p.text(
+                "https://example.org/read",
+                rect(18.0, 12.0, 480.0, 20.0),
+                TextStyle { size: 12.5, weight: 400, color: if st.pal.dark { rgb(0xb9bccb) } else { rgb(0x4a4d57) }, align: Align::Left, wrap: false },
+            );
+            // Page content runs to the bottom of the monitor: there is no strip kept for anything.
+            p.fill(rect(60.0, 70.0, 620.0, 22.0), 6.0, if st.pal.dark { rgb(0x3a3f52) } else { rgb(0xd8dae2) });
+            for i in 0..7 {
+                let y = 112.0 + i as f32 * 74.0;
+                p.fill(rect(60.0, y, 760.0 - (i % 3) as f32 * 90.0, 12.0), 5.0, if st.pal.dark { rgb(0x2c3040) } else { rgb(0xe2e4ea) });
+                p.fill(rect(60.0, y + 22.0, 640.0 - (i % 2) as f32 * 120.0, 10.0), 5.0, if st.pal.dark { rgb(0x262a38) } else { rgb(0xeaecf1) });
+            }
+        }
+        // Smooth's own bar, where it stands.
+        if bar != "hidden" {
+            let mut c = ctx;
+            let row = layout::islands(st, sh, &mut c, None);
+            for (i, r) in &row {
+                let what = What::Island(*i);
+                glass(p, st, *r, views::radius(&what, r.h));
+                view(p, st, ctx, &what, *r);
+            }
+        }
+        // The stack in the corner, stacked from the right lower edge of the monitor.
+        let sizes: Vec<(f32, f32)> = st.notices.iter().map(|n| views::size(st, sh, ctx, &What::Notice(n.key))).collect();
+        let row = layout::islands(st, sh, &mut Ctx { apps: 6, monitor: 1, w, h }, None);
+        let top = if bar == "bottom" { layout::bar_top(st, &row, true) } else { None };
+        for (n, r) in st.notices.iter().zip(layout::notices(ctx, &sizes, top)) {
+            let what = What::Notice(n.key);
+            glass(p, st, r, 18.0);
+            view(p, st, ctx, &what, r);
+        }
+    })?;
+    Ok((pw.0, pw.1, px))
+}
+
+/// A made-up stack of notifications for the mock-ups.
+fn demo_notices(st: &mut State, count: usize, long: bool, update: bool) {
+    let (utc, until) = (os::util::now(), Instant::now() + Duration::from_secs(60));
+    let note =
+        |id, app: &str, aumid: &str, title: &str, body: &str| os::notify::Note { id, app: app.into(), aumid: aumid.into(), title: title.into(), body: body.into(), at: utc, face: None, link: None };
+    st.notices.clear();
+    if update {
+        // Newest: a notification about a new version of Smooth itself.
+        st.notice(9, note(0, smooth_core::APP, "", "Smooth 0.6.4 is here", "Click to see what is new"), until, To::Update);
+    }
+    if count >= 2 && !update {
+        st.notice(2, note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room"), until, To::Sender);
+    }
+    let body = if long {
+        "Are we still on for tomorrow? I can bring the prints, the folder from the harbour office and both sets of keys, and I will ask for the tide table at the desk. If the boat leaves from the other pier, meet me by the clock on the quay instead — the blue one, opposite the library, where the benches are."
+    } else if count >= 2 {
+        "Are we still on for tomorrow? I can bring the prints."
+    } else {
+        "Are we still on for tomorrow? I can bring the prints."
+    };
+    let title = if long { "Olek Kowal — about tomorrow and the harbour papers and the keys" } else { "Olek Kowal" };
+    st.notice(1, note(1, "Mail", "MSEdge", title, body), until, To::Sender);
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {

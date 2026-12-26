@@ -2,6 +2,52 @@
 
 То, что находится под версией здесь, становится текстом её выпуска и тем, что программа показывает перед обновлением. Поэтому написано для тех, кто использует Smooth: что они заметят, простыми словами.
 
+## 0.6.4
+
+### New
+
+- Notifications appear in the lower right corner of the monitor, stacked from its physical edge, as if the Windows taskbar did not exist for them: hiding, showing or resizing the taskbar changes nothing. Smooth's own bar pushes the stack up only when it really stands at the bottom of that screen.
+- Several notifications stack at once (up to five), newest in the corner, older ones above it; long text is capped with an ellipsis and never leaves the screen.
+- A notification about a new version carries an "Update now" button; a click on any card opens its sender, the T3 Code thread or the update page.
+
+### Changed
+
+- The bar is a floating layer, not a reserved band: Smooth registers no app bar, so a maximised browser or other ordinary window keeps the full height of the monitor down to its physical lower edge and no black strip is left where the Windows taskbar used to be.
+- The "Keep space for the bar" setting is gone with its config key; older config files load unchanged.
+- Settings, Notifications: "Show in the corner" instead of "Show in the pill".
+
+### Fixed
+
+- Notification cards are placed from the monitor's own corner with its own DPI, so two monitors at different scale do not shift them.
+
+## 0.6.3
+
+### New
+
+- A design system for Smooth: tokens, component states, motion and accessibility, with dark and light renders of the main views, in docs/DESIGN-SYSTEM.md.
+
+### Fixed
+
+- Descriptions in Settings wrap onto a second line instead of being cut off, so long Russian and English texts are shown in full.
+
+## 0.6.2
+
+### New
+
+- The Settings panel can be dragged by its title to wherever it suits: it stays there between redraws and page changes, never leaves the screen or goes under the bar, and Escape during a drag puts it back.
+
+### Changed
+
+- Polish is gone from the interface: English and Russian only. A config saved with language = "pl" falls back to Automatic and keeps every other setting.
+
+### Fixed
+
+- Dates are read strictly: 2026-01-01junk and other trailing text is no longer taken as a date.
+- A broken or extreme repeat rule in a calendar (huge INTERVAL, COUNT or UNTIL) no longer crashes the shell or runs on without a bound.
+- The taskbar marker is kept until the taskbar is actually back, so a slow Explorer or a crash cannot leave the taskbar hidden.
+- Clipboard text and pictures are size-checked before anything is copied, so a huge block cannot make Smooth allocate without limit.
+- Keyboard layout and window colouring are only polled while they are on screen.
+
 ## 0.6.1
 
 ### Новое

@@ -152,8 +152,15 @@ pub fn restore() {
     };
     show();
     set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
-    // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
-    let _ = std::fs::remove_file(note());
+    // The note is what the guard and the next start go by, so it goes only once Explorer's bars are really back.
+    // ShowWindowAsync only asks; a bar that has not answered yet keeps the note for the retry.
+    let back = |bars: &[HWND]| bars.iter().all(|h| unsafe { IsWindowVisible(*h).as_bool() });
+    if !back(&bars) {
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    if back(&bars) {
+        let _ = std::fs::remove_file(note());
+    }
     // Another copy that is still running may have hidden it in the meantime.
     show();
 }

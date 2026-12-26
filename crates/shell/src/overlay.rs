@@ -12,7 +12,6 @@ use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
-use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
 use std::rc::Rc;
@@ -125,6 +124,8 @@ pub enum Slot {
     Menu,
     Sheet,
     Pop,
+    /// The notification stack in the corner of the monitor.
+    Notice(u64),
     Bar(Island),
 }
 
@@ -145,7 +146,6 @@ pub struct Overlay {
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
-    strip: Option<Strip>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -153,6 +153,8 @@ pub struct Overlay {
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
+    /// The notification cards in the corner of the monitor, newest first.
+    notices: Vec<(u64, Surface)>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
@@ -211,13 +213,13 @@ impl Overlay {
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
-            strip: None,
             bar: vec![],
             carriers: vec![],
             pop: None,
             sheet: None,
             menu: None,
             tip: None,
+            notices: vec![],
             cargo: None,
             target: None,
             leaving: vec![],
@@ -263,32 +265,29 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
+            .chain(self.notices.iter_mut().map(|n| &mut n.1))
+        {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
         Ok(())
     }
 
-    /// Keep maximised windows off the bar.
-    pub fn reserve(&mut self, st: &State, on: bool) {
-        if !on {
-            self.strip = None;
-            return;
-        }
-        let height = (layout::STRIP * self.scale).round() as i32;
-        self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
-    }
-    /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
-    pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
+    /// Where the bar sits along its edge of this monitor: `left, top, right, bottom`. It tells whether a
+    /// window reaches the bar, for `Hide::Covered`. Nothing is reserved out of the screen for the bar: Smooth
+    /// is a floating layer over ordinary windows, so a maximised browser or app keeps the whole monitor down
+    /// to its physical lower edge, with no black strip where the Windows taskbar used to be.
+    pub fn area(&self, _st: &State) -> (i32, i32, i32, i32) {
         let (m, h) = (&self.m, ((layout::STRIP + 4.0 - layout::MARGIN) * self.scale).round() as i32);
-        match st.cfg.bar.edge {
+        match _st.cfg.bar.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         }
-    }
-    pub fn forget_strip(&mut self) {
-        self.strip = None;
     }
 
     /// Bring everything on this screen in line with the state.
@@ -386,6 +385,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) => layout::settings(st, cx.ctx, s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -423,11 +423,54 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.stack(st, motion, &sh, &places, dirty)?;
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
+        Ok(())
+    }
+
+    /// The notification stack in the lower right corner of this monitor, newest first. The anchor is the
+    /// physical corner of the screen: the Windows taskbar has no say in it. Only Smooth's own bar, when it
+    /// really stands at the bottom edge, pushes the cards up.
+    fn stack(&mut self, st: &State, motion: Motion, sh: &smooth_compose::painter::Shared, places: &[(Island, Rect)], dirty: u32) -> Result<()> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let size = (self.m.w as f32, self.m.h as f32);
+        // The bar counts only where it is really on this screen: in the corner, beside a lone pill, or not at all.
+        let bar_top = if self.side.shows(Island::Pill) { layout::bar_top(st, places, !self.kept_off) } else { None };
+        let sizes: Vec<(f32, f32)> = st.notices.iter().map(|n| views::size(st, sh, self.ctx, &What::Notice(n.key))).collect();
+        let rects = layout::notices(self.ctx, &sizes, bar_top);
+        let wanted: Vec<(u64, Rect)> = st.notices.iter().zip(rects).map(|(n, r)| (n.key, r)).collect();
+        if wanted.is_empty() && self.notices.is_empty() {
+            return Ok(());
+        }
+        let mut old = std::mem::take(&mut self.notices);
+        let mut keep = Vec::with_capacity(wanted.len());
+        for (key, r) in wanted {
+            let what = What::Notice(key);
+            match old.iter().position(|(k, _)| *k == key) {
+                Some(k) => {
+                    let (_, mut s) = old.remove(k);
+                    s.update(&cx, &what, r, dirty, motion.follow())?;
+                    keep.push((key, s));
+                }
+                None => {
+                    let s = Surface::new(&cx, &self.style, size, &what, r, (1.0, 1.0))?;
+                    self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    // Out of the corner it sits in: to the right, from below.
+                    s.glass.pop_in(((r.right() + 18.0) * self.scale, (r.bottom() + 18.0) * self.scale), motion.popover())?;
+                    keep.push((key, s));
+                }
+            }
+        }
+        for (_, s) in old {
+            // Sliding towards the corner on the way out, whichever card went.
+            s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+            self.leaving.push((s, None));
+        }
+        self.notices = keep;
         Ok(())
     }
 
@@ -538,7 +581,7 @@ impl Overlay {
             let r = px(self.to_the_edge(st, r), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()).chain(self.notices.iter().map(|n| &n.1)) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -572,7 +615,7 @@ impl Overlay {
                 }
             }
         }
-        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten() {
+        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten().chain(self.notices.iter_mut().map(|n| &mut n.1)) {
             s.swapped = false;
         }
         out
@@ -582,6 +625,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Notice(k) => self.notices.iter().find(|n| n.0 == k).map(|n| &n.1),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -592,6 +636,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Notice(k) => self.notices.iter_mut().find(|n| n.0 == k).map(|n| &mut n.1),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
@@ -599,6 +644,8 @@ impl Overlay {
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        // The corner stack is above the bar but under the floating panels.
+        slots.extend(self.notices.iter().map(|n| Slot::Notice(n.0)));
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -807,7 +854,13 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
+            .chain(self.notices.iter_mut().map(|n| &mut n.1))
+        {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {
@@ -857,7 +910,6 @@ impl Overlay {
 impl Drop for Overlay {
     fn drop(&mut self) {
         self.thumbs.clear();
-        self.strip = None;
         crate::uia::forget(self.input);
         crate::drop::refuse(self.input);
         win::destroy(self.input);

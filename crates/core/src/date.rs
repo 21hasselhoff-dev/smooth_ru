@@ -35,7 +35,11 @@ impl Date {
         Self { y: (yoe + era * 400 + (m <= 2) as i64) as i32, m, d }
     }
     pub fn add(&self, days: i64) -> Self {
-        Self::from_days(self.days() + days)
+        self.checked_add(days).unwrap_or(*self)
+    }
+    /// `add` with an overflow check: `None` when the result would leave the civil calendar.
+    pub fn checked_add(&self, days: i64) -> Option<Self> {
+        self.days().checked_add(days).map(Self::from_days)
     }
     /// 0 = Monday … 6 = Sunday.
     pub fn weekday(&self) -> usize {
@@ -66,10 +70,20 @@ impl Date {
     pub fn key(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.y, self.m, self.d)
     }
+    /// `YYYY-MM-DD`, the whole string and nothing else. A timestamp (`2026-01-01 14:30`, `2026-01-01T14:30`) is
+    /// not a date: callers that hold one take the date part first, and trailing text is rejected here.
     pub fn parse(s: &str) -> Option<Self> {
-        let mut p = s.splitn(3, '-');
-        let d = Self { y: p.next()?.parse().ok()?, m: p.next()?.parse().ok()?, d: p.next()?.get(..2)?.parse().ok()? };
-        (1..=12).contains(&d.m).then_some(d).filter(|d| d.d >= 1 && d.d <= d.month_len())
+        let mut p = s.split('-');
+        let (y, m, d) = (p.next()?, p.next()?, p.next()?);
+        if p.next().is_some() {
+            return None;
+        }
+        if y.len() != 4 || m.len() != 2 || d.len() != 2 {
+            return None;
+        }
+        let (y, m, d) = (y.parse::<i32>().ok()?, m.parse::<u8>().ok()?, d.parse::<u8>().ok()?);
+        let r = Self { y, m, d };
+        (1..=12).contains(&r.m).then_some(r).filter(|r| r.d >= 1 && r.d <= r.month_len())
     }
 }
 
@@ -150,5 +164,16 @@ mod tests {
         assert_eq!(span(4 * 3600 + 13 * 60), "4h 13m");
         assert_eq!((span(0), span(4), span(59), span(61), exact(90)), ("0m".into(), "4s".into(), "59s".into(), "1m".into(), "1m 30s".into()));
         assert!(Date::parse("2026-02-30").is_none());
+    }
+    /// A date is the whole string, to the character: no trailing junk, no silent cut.
+    #[test]
+    fn parse_takes_the_whole_string() {
+        assert_eq!(Date::parse("2026-01-01"), Some(Date::new(2026, 1, 1)));
+        assert_eq!(Date::parse("2024-02-29"), Some(Date::new(2024, 2, 29)));
+        for bad in
+            ["2026-02-30", "2026-01-01junk", "2026-01-01-foo", "2026-01-01 ", " 2026-01-01", "2026-01-01T10:00", "2026-01-01 10:00", "2026-1-1", "2026-01-1", "2026-01", "2026-01-01-01", "", "garbage"]
+        {
+            assert_eq!(Date::parse(bad), None, "{bad:?}");
+        }
     }
 }

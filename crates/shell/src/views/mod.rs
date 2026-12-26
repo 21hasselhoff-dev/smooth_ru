@@ -4,6 +4,7 @@ pub mod clips;
 pub mod files;
 pub mod home;
 pub mod menu;
+pub mod notice;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -57,6 +58,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
+        What::Notice(_) => tr("Notification").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
@@ -95,6 +97,7 @@ pub fn topics(w: &What) -> u32 {
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
+        What::Notice(_) => NOTES | ICONS | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
@@ -154,6 +157,7 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Notice(key) => (format!("notice{key}"), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Files => ("files".into(), format!("{:?}{}{}{}", st.files.sort, st.files.asc, st.files.grid, st.files.path)),
         What::System(p) => ("system".into(), format!("{p:?}")),
@@ -172,6 +176,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
+        What::Notice(key) => st.notices.iter().find(|n| n.key == *key).map_or((1.0, 1.0), |n| notice::size(sh, n, ctx.w)),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
@@ -202,6 +207,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
+        What::Notice(_) => 18.0,
         _ => 28.0,
     }
 }
@@ -215,6 +221,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
+        What::Notice(key) => {
+            if let Some(n) = ui.st.notices.iter().find(|n| n.key == *key) {
+                notice::draw(ui, n);
+            }
+        }
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),

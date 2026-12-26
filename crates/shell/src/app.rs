@@ -200,6 +200,8 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    /// How many notifications have gone to the corner stack: names of their cards.
+    notices_shown: u64,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -299,6 +301,7 @@ impl App {
             listening: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            notices_shown: 0,
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -458,9 +461,38 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Whether any bar of Smooth is really on screen now.
+    fn bar_visible(&self) -> bool {
+        self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here)
+    }
+    /// Whether the keyboard layout is on show anywhere: in the status island, or in Windows settings.
+    fn wants_layout(&self) -> bool {
+        if !self.visible || self.game {
+            return false;
+        }
+        let shown = |p: &What| *p == What::System(SysPage::Language);
+        self.shown.panel.as_ref().is_some_and(|p| shown(&p.what))
+            || self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| b.1.what == What::Island(Island::Status) && s.side.shows(Island::Status)))
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let bar = self.bar_visible();
+        // Keyboard layout: polled only while the status island or the language page is on screen.
+        if self.wants_layout() {
+            if !self.waiting(Tick::Layout) {
+                self.after(Tick::Layout, 250);
+            }
+        } else {
+            self.cancel(Tick::Layout);
+        }
+        // Window colouring: only while a bar is visible; restarted here the moment one comes back.
+        if self.bar_visible() {
+            if !self.waiting(Tick::Chrome) {
+                self.after(Tick::Chrome, 800);
+            }
+        } else if self.waiting(Tick::Chrome) {
+            self.cancel(Tick::Chrome);
+        }
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -494,7 +526,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.notices_end(), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -541,6 +573,7 @@ impl App {
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
                 }
+                self.st.notices_expired();
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
                     if self.soft && self.panel() == Some(&What::Code) {
@@ -666,27 +699,36 @@ impl App {
             Tick::TrayClick => self.tray_click = None,
             Tick::TrayMenu => self.tray_foreground(true),
             Tick::Layout => {
-                let now = os::keyboard::active();
-                let all = os::keyboard::installed();
-                if now != self.st.layout || all != self.st.layouts {
-                    self.st.layout = now;
-                    self.st.layouts = all;
-                    self.dirty |= topic::CLOCK;
+                // The keyboard layout is only on show in the status island and in Windows settings. When neither
+                // is on screen this tick is not scheduled at all (see `demand`), so a hidden or game-covered bar
+                // costs nothing for it.
+                if self.wants_layout() {
+                    let now = os::keyboard::active();
+                    let all = os::keyboard::installed();
+                    if now != self.st.layout || all != self.st.layouts {
+                        self.st.layout = now;
+                        self.st.layouts = all;
+                        self.dirty |= topic::CLOCK;
+                    }
+                    // Quick enough to follow Alt+Shift or the tray of Windows.
+                    self.after(Tick::Layout, 250);
                 }
-                // Quick enough to follow Alt+Shift or the tray of Windows.
-                self.after(Tick::Layout, 250);
             }
             Tick::Chrome => {
-                if self.st.cfg.look.all_windows {
-                    os::chrome::follow(&self.st.windows_style());
-                    // Explorer and Settings take dark or light from Windows, not from Smooth.
-                    os::chrome::apps_theme(Some(self.st.pal.dark));
-                } else {
-                    os::chrome::release();
-                    os::chrome::apps_theme(None);
+                // While Smooth is hidden, behind a game, or has no bar on any screen, there is nobody to colour for.
+                // `demand` schedules this again as soon as a bar is visible.
+                if self.bar_visible() {
+                    if self.st.cfg.look.all_windows {
+                        os::chrome::follow(&self.st.windows_style());
+                        // Explorer and Settings take dark or light from Windows, not from Smooth.
+                        os::chrome::apps_theme(Some(self.st.pal.dark));
+                        // New windows come and go; a short wait keeps them in step.
+                        self.after(Tick::Chrome, 800);
+                    } else {
+                        os::chrome::release();
+                        os::chrome::apps_theme(None);
+                    }
                 }
-                // New windows come and go; a short wait keeps them in step.
-                self.after(Tick::Chrome, 800);
             }
         }
     }
@@ -747,14 +789,10 @@ impl App {
             }
             Ev::Power => self.power(),
             Ev::Explorer => {
-                // A new taskbar knows nothing about the old one, nor about our strips.
+                // A new taskbar knows nothing of the old one.
                 if !self.run.trial {
                     taskbar::cover_again();
                 }
-                for s in &mut self.screens {
-                    s.forget_strip();
-                }
-                self.reserve();
                 self.after(Tick::Cover, 1500);
             }
             Ev::Ending => {
@@ -1274,14 +1312,11 @@ impl App {
         }
         self.reserve();
     }
-    /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
+    /// Keep an eye on whether windows reach the bar. Smooth reserves no band of the screen: a maximised
+    /// window keeps every pixel down to the physical lower edge of its monitor.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
-        for s in &mut self.screens {
-            s.reserve(&self.st, on);
-        }
     }
 
     pub fn refresh_apps(&mut self) {
@@ -1670,6 +1705,10 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        if matches!(self.grab, crate::input::Grab::Panel { .. }) {
+            self.grab = crate::input::Grab::None;
+            win::capture(None);
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -1770,16 +1809,23 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
-            self.dirty |= topic::NOTES;
+            // A notification of an app shows in the corner of the monitor, not in the pill.
+            self.notice(n, secs, To::Sender);
         }
+    }
+    /// Put a notification on the stack in the lower right corner of the monitor.
+    pub fn notice(&mut self, note: notify::Note, secs: Duration, to: To) {
+        self.notices_shown += 1;
+        let key = self.notices_shown;
+        self.st.notice(key, note, Instant::now() + secs, to);
+        self.dirty |= topic::NOTES;
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        self.notice(n, secs, To::Sender);
         crate::uia::announce(self, &format!("{title} {body}"));
-        self.dirty |= topic::NOTES;
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
@@ -1905,10 +1951,10 @@ impl App {
             return;
         }
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-        self.say(&a.title, &body);
-        if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
-        }
+        let note = notify::Note { id: 0, app: "T3 Code".into(), aumid: app, title: a.title.clone(), body, at: util::now(), face: None, link: None };
+        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        self.notice(note, secs, To::Thread(a.id));
+        crate::uia::announce(self, &format!("{} {}", a.title, a.project));
     }
     // New versions.
 
@@ -1943,11 +1989,11 @@ impl App {
     }
     /// A word about a version; a click on it shows more.
     fn say_update(&mut self, title: &str, body: &str) {
-        self.say(title, body);
-        if let Some(t) = &mut self.st.toast {
-            t.to = To::Update;
-            t.until += Duration::from_secs(6);
-        }
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        // A new version is worth looking at for a while longer than a passing note.
+        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64) + Duration::from_secs(6);
+        self.notice(n, secs, To::Update);
+        crate::uia::announce(self, &format!("{title} {body}"));
     }
     pub fn look_for_update(&mut self) {
         if !self.st.update.busy() {
@@ -2036,7 +2082,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

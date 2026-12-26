@@ -142,7 +142,7 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    /// The language Windows speaks; English when it is neither Polish nor Russian.
+    /// The language Windows speaks; English and Russian are the languages Smooth has.
     pub lang: smooth_core::config::Lang,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
@@ -162,13 +162,7 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            lang: if ui == 0x15 || locale.starts_with("pl") {
-                smooth_core::config::Lang::Pl
-            } else if ui == 0x19 || locale.starts_with("ru") {
-                smooth_core::config::Lang::Ru
-            } else {
-                smooth_core::config::Lang::En
-            },
+            lang: if ui == 0x19 || locale.starts_with("ru") { smooth_core::config::Lang::Ru } else { smooth_core::config::Lang::En },
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }

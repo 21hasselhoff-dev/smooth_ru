@@ -129,16 +129,6 @@ fn hwnd(h: isize) -> HWND {
     HWND(h as _)
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn colours_go_to_windows_in_its_own_order() {
-        assert_eq!(super::colorref(0x112233), 0x00332211);
-        assert_eq!(super::colorref(0x000000), 0);
-        assert_eq!(super::colorref(0xffffff), 0x00ffffff);
-    }
-}
-
 fn broad() {
     unsafe {
         let p = HSTRING::from("ImmersiveColorSet");
@@ -158,7 +148,7 @@ pub fn apps_theme(dark: Option<bool>) {
                 return;
             }
             if remembered.is_none() {
-                *remembered = Some(cur.unwrap_or_else(|| !want));
+                *remembered = Some(cur.unwrap_or(!want));
             }
             let _ = crate::util::reg_set_u32(HKEY_CURRENT_USER, PERSONALIZE, "AppsUseLightTheme", want);
             broad();
@@ -169,5 +159,15 @@ pub fn apps_theme(dark: Option<bool>) {
                 broad();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn colours_go_to_windows_in_its_own_order() {
+        assert_eq!(super::colorref(0x112233), 0x00332211);
+        assert_eq!(super::colorref(0x000000), 0);
+        assert_eq!(super::colorref(0xffffff), 0x00ffffff);
     }
 }
