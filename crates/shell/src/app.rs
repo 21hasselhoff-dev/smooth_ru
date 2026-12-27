@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Glass, Island, Lang, MotionSpeed, MotionStyle, PeekMode, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -200,9 +200,8 @@ pub struct App {
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
     // The world outside.
-    /// Screens covered by something that is full screen, and those where a window reaches the bar.
+    /// Screens covered by something that is full screen.
     pub covered: Vec<isize>,
-    reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
@@ -318,7 +317,6 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
-            reached: vec![],
             revealed: None,
             game: false,
             visible: true,
@@ -916,20 +914,20 @@ impl App {
             return;
         }
         let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) else { return };
-        // Where the window is now, or where it will stand when it is back.
-        let rect = if towards_icon { wins::frame(h) } else { wins::rest_frame(h).or_else(|| wins::frame(h)) };
-        let Some(rect) = rect else { return };
-        if self.screens[n].cell(&self.st, &app).is_none() {
-            return;
-        }
-        // A still of the window, capped so a 4K window does not become a 60 MB layer.
-        let (k, max) = (self.screens[n].scale, 960.0);
-        let still = os::image::capture_window(h, ((rect.w * k).min(max)) as i32, ((rect.h * k).min(640.0)) as i32).map(|p| Bitmap::new(p.w, p.h, p.bgra));
         // Reduced motion: no long flight at all. The window does what the system does, at once.
         let dur = self.motion.flight();
         if dur.is_zero() {
             return;
         }
+        // Where the window is now, or where it will stand when it is back.
+        let rect = if towards_icon { wins::frame(h).or_else(|| wins::rest_frame(h)) } else { wins::rest_frame(h).or_else(|| wins::frame(h)) };
+        let Some(rect) = rect else { return };
+        if self.screens[n].cell(&self.st, &app).is_none() {
+            return;
+        }
+        // A still of the window, capped so a 4K window does not become a 60 MB layer. `rect` is
+        // already in physical pixels, as the capture limit is too.
+        let still = os::image::capture_window(h, rect.w.min(960.0) as i32, rect.h.min(640.0) as i32).map(|p| Bitmap::new(p.w, p.h, p.bgra));
         let dir = if towards_icon { smooth_core::flight::Dir::ToIcon } else { smooth_core::flight::Dir::FromIcon };
         if self.screens[n].begin_window_flight(&self.st, &app, dir, still.as_ref(), rect, dur) {
             self.flighting = Some(Flighting { app, monitor, dir, started: Instant::now(), dur });
@@ -1435,11 +1433,10 @@ impl App {
     /// window keeps every pixel down to the physical lower edge of its monitor.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         // `BarLayer::Floating` (the default): Smooth reserves nothing, a maximised window keeps the
         // whole monitor. `BarLayer::Reserved`: the earlier behaviour, an ordinary app bar.
         wins::ANIMATE_MIN.store(c.general.minimize_anim == smooth_core::config::MinimizeAnim::Icon && !self.run.trial && !self.run.hands_off, Relaxed);
-        let reserved = c.bar.layer == smooth_core::config::BarLayer::Reserved && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let reserved = c.bar.layer == smooth_core::config::BarLayer::Reserved && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, reserved);
         }
@@ -1531,12 +1528,7 @@ impl App {
     pub fn look_around(&mut self) {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
-        self.reached.clear();
         for s in &self.screens {
-            let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
-                self.reached.push(s.m.id);
-            }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
             if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
@@ -1578,8 +1570,6 @@ impl App {
         }
         self.aside();
     }
-    /// Show as much of the bar on each screen as is wanted there.
-
     /// Drive the Peek state machine: hover delays, exit delays, auto-idle. Runs as part of `look_around`.
     fn peek_tick(&mut self) {
         use smooth_core::config::PeekMode;
@@ -1681,13 +1671,8 @@ impl App {
             let full = self.covered.contains(&id);
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
-            // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
-                self.revealed = Some(id);
-                self.after(Tick::Look, 400);
-            }
-            let s = &self.screens[n];
+            // Only a full-screen window on this screen sends the bar away.
+            let away = full;
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
@@ -1703,18 +1688,17 @@ impl App {
                 news: pointed || shot || self.news(full),
             });
             // Peek mode: hide the bar down to the pill unless it is expanded or in use.
-            use smooth_core::config::PeekMode;
             let peek_mode = self.st.cfg.bar.peek;
-            let side = if peek_mode == PeekMode::Normal {
+            let fullscreen_hide = self.st.cfg.bar.hide_in_fullscreen && full;
+            let side = if fullscreen_hide {
+                Side::Gone
+            } else if peek_mode == PeekMode::Normal {
                 base_side
             } else {
                 let peek_active = peek_mode == PeekMode::Peek || (peek_mode == PeekMode::Auto && self.peek_auto_idle);
                 let expanded = self.peek_expanded.contains(&id);
                 let busy = panel.is_some() || menu;
-                let fullscreen_hide = self.st.cfg.bar.hide_in_fullscreen && full;
-                if fullscreen_hide {
-                    Side::Gone
-                } else if away {
+                if away {
                     base_side
                 } else if peek_active {
                     if expanded || busy || pointed {
@@ -2332,10 +2316,13 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.hide, c.bar.layer, g.minimize_anim)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.layer, g.minimize_anim)
         };
         if g(&was) != g(&now) {
             self.take_over();
+            self.look_around();
+        }
+        if was.bar.peek != now.bar.peek || was.bar.hide_in_fullscreen != now.bar.hide_in_fullscreen {
             self.look_around();
         }
         if !now.alerts.shots || !now.feeds.clipboard {

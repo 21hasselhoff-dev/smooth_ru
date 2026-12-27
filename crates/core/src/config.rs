@@ -22,10 +22,6 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
-    /// When the bar leaves by itself.
-    Hide { Never, Covered, Always }
-);
-choice!(
     /// Which limit of an account stands for all of them.
     Number { Fullest, Session, Week }
 );
@@ -218,7 +214,6 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
-    pub hide: Hide,
     /// Smooth's bar as a floating layer over ordinary windows, or a strip reserved out of the work area.
     pub layer: BarLayer,
     /// Peek behaviour of the bar: always full, auto-hide to the pill, or pill only.
@@ -397,10 +392,9 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
-            hide: Hide::Never,
             layer: BarLayer::Floating,
-             peek: PeekMode::Normal,
-             hide_in_fullscreen: false,
+            peek: PeekMode::Normal,
+            hide_in_fullscreen: false,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -497,6 +491,19 @@ impl Config {
         if let Some(v) = t.get("bar").and_then(|v| v.as_table()).and_then(|b| b.get("reserve_space")).and_then(|v| v.as_bool()) {
             c.migrate_reserve_space(v);
         }
+        // Older files had `[bar] hide`: it becomes the new peek mode unless a mode is already saved.
+        // `never` was the plain full bar; `covered` and `always` hid it by themselves, which is `Auto`.
+        if let Some(bar) = t.get("bar").and_then(|v| v.as_table()) {
+            if !bar.contains_key("peek") {
+                if let Some(h) = bar.get("hide").and_then(|v| v.as_str()) {
+                    c.bar.peek = match h {
+                        "never" => PeekMode::Normal,
+                        "covered" | "always" => PeekMode::Auto,
+                        _ => c.bar.peek,
+                    };
+                }
+            }
+        }
         // A removed language in [general] must not cost the other keys of the section.
         if let Some(general) = t.get("general").and_then(|v| v.as_table()) {
             if let Some(v) = general.get("language") {
@@ -543,7 +550,11 @@ impl Config {
     }
     /// Whether the two groups still hold what "how it was" would set.
     pub fn like_before(&self) -> bool {
-        self.general.minimize_anim == MinimizeAnim::Center && self.bar.layer == BarLayer::Reserved && self.bar.peek == PeekMode::Normal && !self.bar.hide_in_fullscreen && self.alerts.place == NoticePlace::WorkArea
+        self.general.minimize_anim == MinimizeAnim::Center
+            && self.bar.layer == BarLayer::Reserved
+            && self.bar.peek == PeekMode::Normal
+            && !self.bar.hide_in_fullscreen
+            && self.alerts.place == NoticePlace::WorkArea
     }
     /// Older files knew `reserve_space`: it is read once and becomes the layer the bar stands in.
     pub fn migrate_reserve_space(&mut self, reserve: bool) {
@@ -689,8 +700,27 @@ mod tests {
         want.general.minimize_anim = MinimizeAnim::Icon;
         want.bar.layer = BarLayer::Floating;
         want.alerts.place = NoticePlace::Corner;
-        assert!(want.like_before() == false);
+        assert!(!want.like_before());
         assert_eq!((want.general.minimize_anim, want.bar.layer, want.alerts.place), (MinimizeAnim::Icon, BarLayer::Floating, NoticePlace::Corner));
+    }
+
+    /// The removed `[bar] hide` key becomes the Peek mode without touching any other setting, and a
+    /// saved `peek` always wins over it.
+    #[test]
+    fn old_hide_becomes_peek_mode_and_keeps_the_rest() {
+        let never = Config::parse("[bar]\nhide = \"never\"\nicon_size = 30.0\n[general]\nname = \"Ola\"\n");
+        assert_eq!((never.bar.peek, never.bar.icon_size, never.general.name.as_str()), (PeekMode::Normal, 30.0, "Ola"));
+        assert_eq!(Config::parse("[bar]\nhide = \"covered\"\n").bar.peek, PeekMode::Auto);
+        assert_eq!(Config::parse("[bar]\nhide = \"always\"\n").bar.peek, PeekMode::Auto);
+        let both = Config::parse("[bar]\nhide = \"always\"\npeek = \"peek\"\n");
+        assert_eq!(both.bar.peek, PeekMode::Peek);
+        for m in PeekMode::ALL {
+            let mut c = Config::default();
+            c.bar.peek = *m;
+            c.bar.hide_in_fullscreen = true;
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+            assert!(!toml::to_string_pretty(&c).unwrap().contains("hide = "));
+        }
     }
 
     #[test]

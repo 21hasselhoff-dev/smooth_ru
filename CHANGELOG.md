@@ -8,6 +8,11 @@
 
 - Minimised windows fly to their own app cell on the Smooth bar, and restored windows start from that same cell, instead of the middle of the screen. The target is the cell's real position, on the monitor the window is on, and it follows the cell when islands are rearranged. Full-screen windows and apps without a cell on the bar are left to the system, and reduced motion skips the long flight.
 - Settings gain two separate groups: "Minimize and restore" (icon or the middle of the screen) and "Bottom bar, panel and notifications" (bar layer and where notifications appear). "Back to how it was" restores only those two groups and leaves every other setting untouched. Older config files load unchanged.
+- Peek mode for the bar: three settings (Normal/Auto/Peek) plus "Hide in full-screen windows". In Auto mode, the bar stays as a small pill until hovered; in Peek mode, only the central pill stays permanently, hovering the bottom edge reveals the full bar. Minimised apps in Peek skip the flight animation since their cell is hidden.
+
+### Changed
+
+- The "Hide by itself" setting is replaced by the Peek mode. Older config files map "never" to Normal and "when in the way" or "always" to Auto; every other setting stays.
 
 ## 0.6.4
 

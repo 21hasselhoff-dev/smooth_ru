@@ -333,8 +333,9 @@ pub fn frame(h: isize) -> Option<Rect> {
         (w_ > 24 && h_ > 24).then(|| rect(q.left as f32, q.top as f32, w_ as f32, h_ as f32))
     }
 }
-/// Where a minimised window will stand when it comes back: its normal placement, screen space. This is
-/// what a restoring animation grows to, so that it ends in the very rectangle the window gets.
+/// Where a minimised window will stand when it comes back: its normal placement, screen space, or
+/// its maximised frame when it returns maximised. This is what a restoring animation grows to, so
+/// that it ends in the very rectangle the window gets.
 pub fn rest_frame(h: isize) -> Option<Rect> {
     unsafe {
         let w = hwnd(h);
@@ -344,6 +345,18 @@ pub fn rest_frame(h: isize) -> Option<Rect> {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         if GetWindowPlacement(w, &mut p).is_err() {
             return None;
+        }
+        if IsZoomed(w).as_bool() || p.flags.contains(WPF_RESTORETOMAXIMIZED) {
+            if let Some(r) = frame(h) {
+                return Some(r);
+            }
+            let m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(m, &mut info).as_bool() {
+                let r = info.rcMonitor;
+                let (w_, h_) = (r.right - r.left, r.bottom - r.top);
+                return (w_ > 24 && h_ > 24).then(|| rect(r.left as f32, r.top as f32, w_ as f32, h_ as f32));
+            }
         }
         let r = p.rcNormalPosition;
         let (w_, h_) = (r.right - r.left, r.bottom - r.top);

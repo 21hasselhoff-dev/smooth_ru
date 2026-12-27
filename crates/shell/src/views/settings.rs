@@ -246,16 +246,6 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.pick(
-                tr("Hide by itself"),
-                tr("Touch the edge of the screen to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-            );
-            match cfg.bar.hide {
-                Hide::Never => l.note(tr("The bar floats over ordinary windows and keeps no space of its own; panels cover it.")),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for codes and the volume.")),
-            }
             // One switch for both directions: a window cannot fly into its icon and come back from the middle.
             l.section(tr("Minimize and restore"));
             l.pick(
@@ -280,7 +270,12 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.bar.peek, bar.peek; tr("Normal") => PeekMode::Normal, tr("Auto") => PeekMode::Auto, tr("Peek") => PeekMode::Peek),
             );
             l.toggle(tr("Hide in full-screen windows"), tr("Hides the bar and the pill over a full-screen window"), cfg.bar.hide_in_fullscreen, |c| c.bar.hide_in_fullscreen ^= true);
-            l.button(tr("Back to how it was"), tr("A window to the middle, the bar as a reserved strip, notifications above the taskbar. Other settings stay."), tr("Restore"), Act::Set(Rc::new(|c| c.restore_like_before())));
+            l.button(
+                tr("Back to how it was"),
+                tr("A window to the middle, the bar as a reserved strip, notifications above the taskbar. Other settings stay."),
+                tr("Restore"),
+                Act::Set(Rc::new(|c| c.restore_like_before())),
+            );
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));

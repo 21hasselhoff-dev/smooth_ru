@@ -81,9 +81,6 @@ pub fn run(args: &[String]) -> Result<()> {
             let out = args.get(1).cloned().unwrap_or("out.png".into());
             let bar = val("bar").unwrap_or("bottom");
             demo_notices(&mut st, val("count").and_then(|s| s.parse().ok()).unwrap_or(1), has("long"), has("update"));
-            if bar == "hidden" {
-                st.cfg.bar.hide = smooth_core::config::Hide::Always;
-            }
             st.cfg.bar.edge = if bar == "top" { smooth_core::config::Edge::Top } else { smooth_core::config::Edge::Bottom };
             let (w, h, px) = notice_scene(&gfx, &st, scale, bar, has("maximized"))?;
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
@@ -117,7 +114,8 @@ fn flight_scene(gfx: &Rc<Gfx>, st: &mut State, scale: f32, t: f32, from_icon: bo
     let sh = &gfx.shared;
     let row = layout::islands(st, sh, &mut ctx, None);
     // The app cell's centre on the bar, from the same layout the bar uses: the middle of its icon.
-    let apps = row.iter().find(|(i, _)| *i == Island::Apps).map(|(_, r)| *r).unwrap_or(rect(w / 2.0 - 150.0, h - 48.0, 300.0, 40.0));
+    let fallback_y = if st.cfg.bar.edge == smooth_core::config::Edge::Bottom { h - 48.0 } else { 8.0 };
+    let apps = row.iter().find(|(i, _)| *i == Island::Apps).map(|(_, r)| *r).unwrap_or(rect(w / 2.0 - 150.0, fallback_y, 300.0, 40.0));
     let slot = views::bar::SLOT;
     let cell = rect(apps.x + 5.0 + slot * (app as f32 + 0.5) - 13.0, apps.y + apps.h / 2.0 - 14.0, 26.0, 26.0);
     // A browser-like window: the picture starts at this rectangle, or ends in it.
@@ -227,8 +225,6 @@ fn demo_notices(st: &mut State, count: usize, long: bool, update: bool) {
     }
     let body = if long {
         "Are we still on for tomorrow? I can bring the prints, the folder from the harbour office and both sets of keys, and I will ask for the tide table at the desk. If the boat leaves from the other pier, meet me by the clock on the quay instead — the blue one, opposite the library, where the benches are."
-    } else if count >= 2 {
-        "Are we still on for tomorrow? I can bring the prints."
     } else {
         "Are we still on for tomorrow? I can bring the prints."
     };

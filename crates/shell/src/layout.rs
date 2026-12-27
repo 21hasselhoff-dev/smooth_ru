@@ -350,7 +350,7 @@ mod tests {
         for (w, h, scale) in [(1920.0, 1080.0, 1.0), (1366.0, 768.0, 1.0), (1280.0, 720.0, 1.5), (800.0, 450.0, 2.0), (540.0, 960.0, 1.0)] {
             let ctx = Ctx { apps: 0, monitor: 0, w, h };
             let tall = 240.0;
-            let sizes: Vec<(f32, f32)> = (0..5).map(|i| (NOTICE_W * if i == 0 { 1.0 } else { 1.0 }, if i == 0 { tall } else { 76.0 + i as f32 * 30.0 })).collect();
+            let sizes: Vec<(f32, f32)> = (0..5).map(|i| (NOTICE_W, if i == 0 { tall } else { 76.0 + i as f32 * 30.0 })).collect();
             let v = notices(ctx, &sizes, None);
             assert!(!v.is_empty());
             for r in &v {

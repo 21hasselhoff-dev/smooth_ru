@@ -196,7 +196,7 @@ pub fn capture_window(h: isize, max_w: i32, max_h: i32) -> Option<Pixels> {
         // PrintWindow from user32, without the Windows crate's extra feature for it.
         let print: Option<unsafe extern "system" fn(HWND, HDC, u32) -> BOOL> = {
             use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-            GetModuleHandleW(w!("user32.dll")).ok().and_then(|m| GetProcAddress(m, windows::core::PCSTR(b"PrintWindow\0".as_ptr())).map(|f| std::mem::transmute(f)))
+            GetModuleHandleW(w!("user32.dll")).ok().and_then(|m| GetProcAddress(m, windows::core::s!("PrintWindow")).map(|f| std::mem::transmute(f)))
         };
         // PW_RENDERFULLCONTENT (2): the whole window, as the compositor has it.
         let ok = print.is_some_and(|f| f(w, dc, 2).as_bool());

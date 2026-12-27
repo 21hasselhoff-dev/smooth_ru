@@ -30,6 +30,12 @@ pub struct Panel {
     pub from: Rect,
 }
 
+/// The window's desktop rectangle and the app cell's screen-local rectangle, both in physical pixels of
+/// this screen. The cell comes from layout in this screen's interface units, so it is scaled only.
+fn screen_rects(from: Rect, cell: Rect, monitor_x: f32, monitor_y: f32, scale: f32) -> (Rect, Rect) {
+    (from.offset(-monitor_x, -monitor_y), cell.scale(scale))
+}
+
 /// A window on its way into its app cell on the bar, or out of it. The picture (or, when the window
 /// will not draw a still of itself, a rounded outline of it) shrinks towards the icon's centre, or
 /// grows from it. The place of the icon is read again every tick.
@@ -310,19 +316,12 @@ impl Overlay {
         let height = (layout::STRIP * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| smooth_platform::taskbar::Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
     }
-    /// Where the bar sits along its edge of this monitor: `left, top, right, bottom`. It tells whether a
-    /// window reaches the bar, for `Hide::Covered`. Nothing is reserved out of the screen for the bar: Smooth
-    /// is a floating layer over ordinary windows, so a maximised browser or app keeps the whole monitor down
-    /// to its physical lower edge, with no black strip where the Windows taskbar used to be.
+    /// Where the bar sits along its edge of this monitor: `left, top, right, bottom`. Nothing is reserved
+    /// out of the screen for the bar: Smooth is a floating layer over ordinary windows, so a maximised
+    /// browser or app keeps the whole monitor down to its physical lower edge, with no black strip where
+    /// the Windows taskbar used to be.
     pub fn forget_strip(&mut self) {
         self.strip = None;
-    }
-    pub fn area(&self, _st: &State) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, ((layout::STRIP + 4.0 - layout::MARGIN) * self.scale).round() as i32);
-        match _st.cfg.bar.edge {
-            Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
-            Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
-        }
     }
 
     /// Bring everything on this screen in line with the state.
@@ -905,11 +904,9 @@ impl Overlay {
         }
         let Some(cell) = self.cell(st, id) else { return false };
         let k = self.scale;
-        // `from` is the window's rectangle on the desktop in physical pixels; the cell is in interface
-        // units of this screen. Both become pixels inside this screen's window.
-        let off = (self.m.x as f32, self.m.y as f32);
-        let win = from.offset(-off.0, -off.1);
-        let icon = cell.scale(k).offset(-off.0, -off.1);
+        // `from` is the window's rectangle on the desktop in physical pixels; the cell is already in
+        // interface units of this screen, so only the window needs the monitor's origin taken off.
+        let (win, icon) = screen_rects(from, cell, self.m.x as f32, self.m.y as f32, k);
         let (a, b) = match dir {
             smooth_core::flight::Dir::ToIcon => (win, icon),
             smooth_core::flight::Dir::FromIcon => (icon, win),
@@ -920,12 +917,14 @@ impl Overlay {
             Ok(l) => l,
             Err(_) => return false,
         };
-        let (w0, h0) = (flight.from.w.max(1.0), flight.from.h.max(1.0));
+        // Paint the picture at the window's size (capped like the capture) in both directions, so a
+        // restore grows a sharp picture out of the small icon instead of a stretched thumbnail.
+        let (pw, ph) = (win.w.clamp(1.0, 960.0), win.h.clamp(1.0, 640.0));
         let painted = match still {
-            Some(bm) => layer.paint(w0 / k, h0 / k, k, |p| {
+            Some(bm) => layer.paint(pw / k, ph / k, k, |p| {
                 p.image(bm, p.area(), 10.0 / k, 1.0);
             }),
-            None => layer.paint(w0 / k, h0 / k, k, |p| {
+            None => layer.paint(pw / k, ph / k, k, |p| {
                 let a = p.area();
                 p.fill(a, 10.0 / k, st.pal.card);
                 p.stroke(a, 10.0 / k, 1.0, st.pal.rim);
@@ -957,18 +956,16 @@ impl Overlay {
         if self.panels.Children().and_then(|ch| ch.InsertAtTop(&root)).is_err() {
             return false;
         }
-        let _ = dir;
         self.win_flight = Some(WinFlight { id: id.to_string(), flight, started: Instant::now(), dur, root, body: layer, clip, at: None });
         self.place_flight();
         true
     }
+    /// Put the picture where the flight says at this moment. The last frame is put at `t = 1` too, so
+    /// a restore ends in the window's own rectangle instead of disappearing before it gets there.
     fn place_flight(&mut self) -> bool {
         let Some(f) = &mut self.win_flight else { return false };
         let total = f.dur.as_secs_f32().max(0.001);
         let t = (Instant::now().saturating_duration_since(f.started).as_secs_f32() / total).clamp(0.0, 1.0);
-        if t >= 1.0 {
-            return false;
-        }
         let (r, o) = f.flight.at(t);
         if f.at == Some((r, o)) {
             return true;
@@ -982,22 +979,29 @@ impl Overlay {
         let _ = f.clip.SetCornerRadius(windows_numerics::Vector2 { X: q, Y: q });
         let _ = f.root.SetOpacity(o);
         let _ = f.body.visual.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
-                true
+        true
     }
     /// Called every tick: follow the icon if the bar was rearranged, stop at once if its cell is gone.
     /// Returns when the flight next needs to be looked at (`None` when there is none).
     pub fn tick_flights(&mut self, st: &State) -> Option<Instant> {
         let id = self.win_flight.as_ref()?.id.clone();
-        let Some(cell) = self.cell(st, &id) else {
-            // The app has no cell here any more: the flight ends where it is, with no jump anywhere.
-            self.end_window_flight();
-            return None;
-        };
-        let k = self.scale;
-        let off = (self.m.x as f32, self.m.y as f32);
-        let c = cell.scale(k).offset(-off.0, -off.1);
+        let to_icon = self.win_flight.as_ref()?.flight.dir == smooth_core::flight::Dir::ToIcon;
+        // A minimising window follows its icon every tick. A restoring window goes to its own fixed
+        // rectangle: only the start point is the icon, so its target must never be replaced by it.
+        let mut cell = None;
+        if to_icon {
+            let Some(c) = self.cell(st, &id) else {
+                // The app has no cell here any more: the flight ends where it is, with no jump anywhere.
+                self.end_window_flight();
+                return None;
+            };
+            // The cell is already local to this screen; only its scale changes.
+            cell = Some(c.scale(self.scale));
+        }
         let f = self.win_flight.as_mut().unwrap();
-        f.flight.retarget(c);
+        if let Some(c) = cell {
+            f.flight.retarget(c);
+        }
         if !self.place_flight() {
             self.end_window_flight();
             return None;
@@ -1120,5 +1124,22 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+    }
+    #[test]
+    fn a_flight_keeps_the_cell_local_to_its_own_screen() {
+        // A second screen at 150%: the window moves into screen-local pixels, the cell only scales.
+        let from = rect(2200.0, 300.0, 800.0, 500.0);
+        let cell = rect(900.0, 1010.0, 26.0, 26.0);
+        let (win, icon) = screen_rects(from, cell, 1920.0, 0.0, 1.5);
+        assert_eq!(win, rect(280.0, 300.0, 800.0, 500.0));
+        assert_eq!(icon, rect(1350.0, 1515.0, 39.0, 39.0));
+        assert_eq!(screen_rects(from, cell, 1920.0, 0.0, 1.5), (win, icon));
+    }
+    #[test]
+    fn a_restore_reaches_the_window_on_its_last_frame() {
+        let cell = rect(900.0, 1010.0, 26.0, 26.0);
+        let win = rect(280.0, 300.0, 800.0, 500.0);
+        let f = smooth_core::flight::Flight { from: cell, to: win, dir: smooth_core::flight::Dir::FromIcon };
+        assert_eq!(f.at(1.0), (win, 1.0));
     }
 }
