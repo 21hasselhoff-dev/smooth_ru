@@ -205,7 +205,11 @@ pub fn capture_window(h: isize, max_w: i32, max_h: i32) -> Option<Pixels> {
         let out = if ok && !bits.is_null() {
             let mut bgra = vec![0u8; (bw * bh * 4) as usize];
             std::ptr::copy_nonoverlapping(bits as *const u8, bgra.as_mut_ptr(), bgra.len());
-            Some(premultiply_pixels(Pixels { w: bw as u32, h: bh as u32, bgra }))
+            // A solid black or transparent frame (some programs answer PrintWindow with one) is no
+            // picture: better no flight than a black rectangle flying across the screen.
+            let px = bgra.as_chunks::<4>().0;
+            let blank = px.first().is_none_or(|first| px.iter().all(|p| p == first));
+            (!blank).then(|| premultiply_pixels(Pixels { w: bw as u32, h: bh as u32, bgra }))
         } else {
             None
         };

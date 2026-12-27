@@ -5,7 +5,8 @@ use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -51,12 +52,15 @@ fn class(h: HWND) -> String {
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
+/// The window Smooth itself has hidden for the length of a restore flight. It is still a real
+/// window of its program: the list and the full-screen check must go on seeing it.
+static OWN_CLOAK: AtomicIsize = AtomicIsize::new(0);
 fn cloaked(h: HWND) -> bool {
     let mut v = 0u32;
     unsafe {
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut _ as _, 4);
     }
-    v != 0
+    v != 0 && OWN_CLOAK.load(Relaxed) != id(h)
 }
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
@@ -304,6 +308,52 @@ pub fn close(h: isize) {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
     }
 }
+/// Turn the system's own minimize and restore transition off (`off`) or on again for one window.
+/// While Smooth animates minimizing windows to their icon, the system must not draw its own flight
+/// underneath, or the two play at once and the window appears to move twice.
+pub fn transitions(h: isize, off: bool) {
+    unsafe {
+        let v = BOOL(off as i32);
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_TRANSITIONS_FORCEDISABLED, &v as *const _ as _, 4);
+    }
+}
+/// The same for every ordinary visible window of the other programs.
+pub fn transitions_all(off: bool) {
+    unsafe extern "system" fn set(h: HWND, l: LPARAM) -> BOOL {
+        let (me, off) = *(l.0 as *const (u32, bool));
+        if pid(h) != me && IsWindowVisible(h).as_bool() {
+            let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+            if !overlay_style(ex) {
+                let v = BOOL(off as i32);
+                let _ = DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &v as *const _ as _, 4);
+            }
+        }
+        true.into()
+    }
+    let arg = (unsafe { GetCurrentProcessId() }, off);
+    unsafe {
+        let _ = EnumWindows(Some(set), LPARAM(&arg as *const _ as isize));
+    }
+}
+/// Hide (or show again) a window from the composition without changing its state, so a restoring
+/// window can grow out of its icon without its final frame already standing on the desktop.
+pub fn cloak(h: isize, on: bool) {
+    if h == 0 {
+        return;
+    }
+    if on {
+        let v = BOOL(1);
+        if unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_CLOAK, &v as *const _ as _, 4) }.is_ok() {
+            OWN_CLOAK.store(h, Relaxed);
+        }
+    } else {
+        let v = BOOL(0);
+        let _ = unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_CLOAK, &v as *const _ as _, 4) };
+        if OWN_CLOAK.load(Relaxed) == h {
+            OWN_CLOAK.store(0, Relaxed);
+        }
+    }
+}
 /// Whether the window is minimised right now.
 pub fn minimized(h: isize) -> bool {
     unsafe { h != 0 && IsIconic(hwnd(h)).as_bool() }
@@ -503,6 +553,20 @@ pub enum Change {
 /// Report `Change::MinimizeStart` and `Change::MinimizeEnd`: a window is going into the taskbar or
 /// coming back out of it. `true` while Smooth's own animation is wanted.
 pub static ANIMATE_MIN: AtomicBool = AtomicBool::new(false);
+/// Where a window stood just as it began to minimize. With the system transition off the window is
+/// already iconic by the time the program hears of it, so the rectangle is taken in the hook itself.
+static MIN_FRAME: Mutex<Option<(isize, Rect)>> = Mutex::new(None);
+/// The rectangle a window had when it began to minimize, if it was recorded, once.
+pub fn min_frame(h: isize) -> Option<Rect> {
+    let mut f = MIN_FRAME.lock().ok()?;
+    match *f {
+        Some((one, r)) if one == h => {
+            *f = None;
+            Some(r)
+        }
+        _ => None,
+    }
+}
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
@@ -548,7 +612,14 @@ pub fn watch(post: Post<Change>) {
                 SHOWN.set(Some(now));
                 Change::Taskbar
             }
-            EVENT_SYSTEM_MINIMIZESTART if ANIMATE_MIN.load(Relaxed) => Change::MinimizeStart(id(h)),
+            EVENT_SYSTEM_MINIMIZESTART if ANIMATE_MIN.load(Relaxed) => {
+                if let Some(r) = frame(id(h)) {
+                    if let Ok(mut f) = MIN_FRAME.lock() {
+                        *f = Some((id(h), r));
+                    }
+                }
+                Change::MinimizeStart(id(h))
+            }
             EVENT_SYSTEM_MINIMIZEEND if ANIMATE_MIN.load(Relaxed) => Change::MinimizeEnd(id(h)),
             _ => Change::List,
         };

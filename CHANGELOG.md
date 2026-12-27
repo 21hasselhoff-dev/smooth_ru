@@ -2,6 +2,14 @@
 
 То, что находится под версией здесь, становится текстом её выпуска и тем, что программа показывает перед обновлением. Поэтому написано для тех, кто использует Smooth: что они заметят, простыми словами.
 
+## 0.6.6
+
+### Changed
+
+- Minimising a window now flies the live window, drawn by Windows, into its icon instead of a frozen snapshot; restoring grows a sharp still of the window out of the icon into its own rectangle. Full-screen windows, apps without an icon on the bar, and windows that cannot be drawn simply use the system behaviour, with no fake outline card.
+- The flight is short, about 220 ms at normal speed. It speeds up into the icon on the way in, starts fast and settles on the way out, and no longer fades in as a ghost. A restore hides the real window for the flight and shows it where the growing picture lands, so there is no double image.
+- Smooth's flight replaces the Windows minimize/restore animation instead of playing on top of it: while "The app icon" is on, the system transition is turned off for ordinary windows and turned back on when the setting goes off or Smooth exits.
+
 ## 0.6.5
 
 ### New

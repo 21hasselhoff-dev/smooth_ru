@@ -36,17 +36,33 @@ fn screen_rects(from: Rect, cell: Rect, monitor_x: f32, monitor_y: f32, scale: f
     (from.offset(-monitor_x, -monitor_y), cell.scale(scale))
 }
 
-/// A window on its way into its app cell on the bar, or out of it. The picture (or, when the window
-/// will not draw a still of itself, a rounded outline of it) shrinks towards the icon's centre, or
-/// grows from it. The place of the icon is read again every tick.
+/// What starts a flight of a window: which app cell, which window, which way, its picture if it is
+/// restoring, where it starts from and how long it takes.
+pub struct FlightStart<'a> {
+    pub id: &'a str,
+    pub hwnd: isize,
+    pub dir: smooth_core::flight::Dir,
+    pub still: Option<&'a Rc<Bitmap>>,
+    pub from: Rect,
+    pub dur: Duration,
+}
+
+/// A window on its way into its app cell on the bar, or out of it. Minimising, it is the live window
+/// drawn by the window manager, so it stays sharp and needs no snapshot. Restoring, it is a still of
+/// the window at full resolution, growing out of the icon to the window's own rectangle. The place
+/// of the icon is read again every tick.
 struct WinFlight {
     id: String,
+    hwnd: isize,
     flight: smooth_core::flight::Flight,
     started: Instant,
     dur: Duration,
-    root: ContainerVisual,
-    body: Layer,
-    clip: CompositionRoundedRectangleGeometry,
+    /// Drawn live as a window-manager thumbnail: no card, no still, no corner clip of our own.
+    live: bool,
+    /// The still card of a restore, removed at the end.
+    root: Option<ContainerVisual>,
+    body: Option<Layer>,
+    clip: Option<CompositionRoundedRectangleGeometry>,
     /// Where the picture was last put, so a still frame costs nothing.
     at: Option<(Rect, f32)>,
 }
@@ -895,9 +911,14 @@ impl Overlay {
         Some(time)
     }
     /// Start or stop the picture of a window flying to its app cell, or out of it.
-    /// `dir` and the picture come from `App::fly_window`; the icon's place is looked up from `cell`
-    /// on every tick of `tick_flights`.
-    pub fn begin_window_flight(&mut self, st: &State, id: &str, dir: smooth_core::flight::Dir, still: Option<&Rc<Bitmap>>, from: Rect, dur: Duration) -> bool {
+    /// `dir` and the picture come from `App::window_flight`; the icon's place is looked up from
+    /// `cell` on every tick of `tick_flights`.
+    ///
+    /// Minimising (`ToIcon`): the window itself, drawn live by the window manager, shrinks into the
+    /// icon. If the window manager will not draw it there is no flight at all, rather than a fake card.
+    /// Restoring (`FromIcon`): a still of the window, taken at full size, grows out of the icon.
+    pub fn begin_window_flight(&mut self, st: &State, f: FlightStart<'_>) -> bool {
+        let (id, hwnd, dir, still, from, dur) = (f.id, f.hwnd, f.dir, f.still, f.from, f.dur);
         if self.win_flight.is_some() {
             // One at a time: an older flight is finished at once rather than piling up.
             self.end_window_flight();
@@ -913,24 +934,28 @@ impl Overlay {
         };
         // In pixels of this screen: the flight lives in the compositor, which counts them.
         let flight = smooth_core::flight::Flight { from: a, to: b, dir };
+        if dir == smooth_core::flight::Dir::ToIcon {
+            if !self.thumbs.fly(Some((hwnd, a, 1.0, 0.0))) {
+                return false;
+            }
+            self.win_flight = Some(WinFlight { id: id.to_string(), hwnd, flight, started: Instant::now(), dur, live: true, root: None, body: None, clip: None, at: Some((a, 1.0)) });
+            return true;
+        }
+        // A restore needs its still. Without one there is no flight: the window just comes back.
+        let Some(bm) = still else { return false };
         let layer = match self.gfx.layer() {
             Ok(l) => l,
             Err(_) => return false,
         };
-        // Paint the picture at the window's size (capped like the capture) in both directions, so a
-        // restore grows a sharp picture out of the small icon instead of a stretched thumbnail.
-        let (pw, ph) = (win.w.clamp(1.0, 960.0), win.h.clamp(1.0, 640.0));
-        let painted = match still {
-            Some(bm) => layer.paint(pw / k, ph / k, k, |p| {
-                p.image(bm, p.area(), 10.0 / k, 1.0);
-            }),
-            None => layer.paint(pw / k, ph / k, k, |p| {
-                let a = p.area();
-                p.fill(a, 10.0 / k, st.pal.card);
-                p.stroke(a, 10.0 / k, 1.0, st.pal.rim);
-            }),
-        };
-        if painted.is_err() {
+        // Paint at the window's size (the capture is capped the same way), so the picture is never
+        // stretched above its own resolution while the card grows.
+        let (pw, ph) = (win.w.clamp(1.0, 1280.0), win.h.clamp(1.0, 800.0));
+        if layer
+            .paint(pw / k, ph / k, k, |p| {
+                p.image(bm, p.area(), 8.0 / k, 1.0);
+            })
+            .is_err()
+        {
             return false;
         }
         let _ = layer.stretch();
@@ -945,7 +970,7 @@ impl Overlay {
         };
         let (w, h) = (flight.from.w, flight.from.h);
         let _ = clip.SetSize(windows_numerics::Vector2 { X: w, Y: h });
-        let q = (10.0 * k).min(w / 2.0).min(h / 2.0);
+        let q = (8.0 * k).min(w / 2.0).min(h / 2.0);
         let _ = clip.SetCornerRadius(windows_numerics::Vector2 { X: q, Y: q });
         if let Ok(c) = self.gfx.compositor.CreateGeometricClipWithGeometry(&clip) {
             let _ = root.SetClip(&c);
@@ -956,14 +981,14 @@ impl Overlay {
         if self.panels.Children().and_then(|ch| ch.InsertAtTop(&root)).is_err() {
             return false;
         }
-        self.win_flight = Some(WinFlight { id: id.to_string(), flight, started: Instant::now(), dur, root, body: layer, clip, at: None });
+        self.win_flight = Some(WinFlight { id: id.to_string(), hwnd, flight, started: Instant::now(), dur, live: false, root: Some(root), body: Some(layer), clip: Some(clip), at: None });
         self.place_flight();
         true
     }
     /// Put the picture where the flight says at this moment. The last frame is put at `t = 1` too, so
     /// a restore ends in the window's own rectangle instead of disappearing before it gets there.
     fn place_flight(&mut self) -> bool {
-        let Some(f) = &mut self.win_flight else { return false };
+        let Some(f) = self.win_flight.as_mut() else { return false };
         let total = f.dur.as_secs_f32().max(0.001);
         let t = (Instant::now().saturating_duration_since(f.started).as_secs_f32() / total).clamp(0.0, 1.0);
         let (r, o) = f.flight.at(t);
@@ -971,14 +996,20 @@ impl Overlay {
             return true;
         }
         f.at = Some((r, o));
-        let _ = f.root.SetOffset(windows_numerics::Vector3 { X: r.x, Y: r.y, Z: 0.0 });
-        let _ = f.root.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
+        if f.live {
+            let hwnd = f.hwnd;
+            self.thumbs.fly(Some((hwnd, r, o, 0.0)));
+            return true;
+        }
+        let (Some(root), Some(body), Some(clip)) = (&f.root, &f.body, &f.clip) else { return false };
+        let _ = root.SetOffset(windows_numerics::Vector3 { X: r.x, Y: r.y, Z: 0.0 });
+        let _ = root.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
         // The card keeps its corners: the clip follows the size, the layer is stretched to it.
-        let _ = f.clip.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
-        let q = (10.0 * self.scale).min(r.w / 2.0).min(r.h / 2.0);
-        let _ = f.clip.SetCornerRadius(windows_numerics::Vector2 { X: q, Y: q });
-        let _ = f.root.SetOpacity(o);
-        let _ = f.body.visual.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
+        let _ = clip.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
+        let q = (8.0 * self.scale).min(r.w / 2.0).min(r.h / 2.0);
+        let _ = clip.SetCornerRadius(windows_numerics::Vector2 { X: q, Y: q });
+        let _ = root.SetOpacity(o);
+        let _ = body.visual.SetSize(windows_numerics::Vector2 { X: r.w, Y: r.h });
         true
     }
     /// Called every tick: follow the icon if the bar was rearranged, stop at once if its cell is gone.
@@ -1011,8 +1042,15 @@ impl Overlay {
     }
     pub fn end_window_flight(&mut self) {
         if let Some(f) = self.win_flight.take() {
-            let _ = self.panels.Children().and_then(|c| c.Remove(&f.root));
-            let _ = f.body.visual.SetOpacity(0.0);
+            if f.live {
+                self.thumbs.fly(None);
+            }
+            if let Some(root) = &f.root {
+                let _ = self.panels.Children().and_then(|c| c.Remove(root));
+            }
+            if let Some(body) = &f.body {
+                let _ = body.visual.SetOpacity(0.0);
+            }
         }
     }
 

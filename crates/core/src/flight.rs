@@ -6,7 +6,7 @@
 use crate::{rect, Rect};
 
 /// The whole flight, in milliseconds at the normal speed.
-pub const FLIGHT_MS: f32 = 420.0;
+pub const FLIGHT_MS: f32 = 220.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
@@ -25,25 +25,23 @@ pub struct Flight {
     pub dir: Dir,
 }
 
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 impl Flight {
     /// The picture at progress `t`, 0 at the start and 1 at the end: its rectangle and its opacity.
     /// The centre travels on a straight line between the two centres; the size follows the same
     /// progress, so nothing passes through the middle of the screen unless that is where it ends.
     pub fn at(&self, t: f32) -> (Rect, f32) {
         let t = t.clamp(0.0, 1.0);
-        let p = smooth(t);
+        // Leaving speeds up into the icon; coming back starts fast and settles. Both feel shorter
+        // than a symmetric curve of the same length because the motion is quick where it is seen.
+        let p = match self.dir {
+            Dir::ToIcon => t * t,
+            Dir::FromIcon => 1.0 - (1.0 - t).powi(3),
+        };
         let (a, b) = (self.from, self.to);
-        // A small arc across the way: the picture swings a little towards the top of the screen, never
-        // more than a fraction of the distance. The bend is the same whichever way the flight goes, so
-        // the way back is the way in played backwards.
+        // A slight arc towards the top of the screen, never more than a small fraction of the way.
         let (dx, dy) = (b.cx() - a.cx(), b.cy() - a.cy());
         let len = dx.hypot(dy).max(1.0);
-        let bow = (len * 0.06).min(48.0) * (1.0 - (2.0 * t - 1.0).powi(2));
+        let bow = (len * 0.03).min(24.0) * (1.0 - (2.0 * t - 1.0).powi(2));
         let (mut nx, mut ny) = (-dy / len, dx / len);
         if ny > 0.0 || ny == 0.0 && nx > 0.0 {
             nx = -nx;
@@ -54,22 +52,17 @@ impl Flight {
         let w = a.w + (b.w - a.w) * p;
         let h = a.h + (b.h - a.h) * p;
         let opacity = match self.dir {
-            // Fades only on the last fifth, when it is already small.
+            // Fades only on the last short stretch, when it is already small.
             Dir::ToIcon => {
-                if t < 0.8 {
+                let fade = 0.86;
+                if t < fade {
                     1.0
                 } else {
-                    1.0 - (t - 0.8) / 0.2
+                    1.0 - (t - fade) / (1.0 - fade)
                 }
             }
-            // Appears as it leaves the icon, then stays solid to the end.
-            Dir::FromIcon => {
-                if t > 0.3 {
-                    1.0
-                } else {
-                    t / 0.3
-                }
-            }
+            // Solid from the first frame: no ghostly fade-in.
+            Dir::FromIcon => 1.0,
         };
         (rect(cx - w / 2.0, cy - h / 2.0, w.max(1.0), h.max(1.0)), opacity.clamp(0.0, 1.0))
     }
@@ -122,16 +115,16 @@ mod tests {
     fn a_restore_grows_out_of_the_icon_into_the_windows_place() {
         let f = Flight { from: icon(), to: window(), dir: Dir::FromIcon };
         let (start, a0) = f.at(0.0);
-        assert!((start.cx() - icon().cx()).abs() < 0.001 && a0 == 0.0);
+        assert!((start.cx() - icon().cx()).abs() < 0.001 && a0 == 1.0, "{start:?} {a0}");
         let (end, a1) = f.at(1.0);
         assert_eq!((end.center_point(), a1), (window().center_point(), 1.0));
-        // The very same pairs, played the other way: no jump at either end.
-        let back = Flight { from: window(), to: icon(), dir: Dir::ToIcon };
-        for k in 1..10 {
-            let t = k as f32 / 10.0;
-            let (r, _) = f.at(t);
-            let (q, _) = back.at(1.0 - t);
-            assert!((r.cx() - q.cx()).abs() < 1.0 && (r.cy() - q.cy()).abs() < 1.0, "{t}: {r:?} vs {q:?}");
+        // It only grows on the way out, and never turns transparent on the way.
+        let mut last = 0.0;
+        for k in 0..=20 {
+            let (r, o) = f.at(k as f32 / 20.0);
+            assert!(r.w >= last - 0.001, "it only grows on the way out: {k}: {}", r.w);
+            last = r.w;
+            assert_eq!(o, 1.0);
         }
     }
 

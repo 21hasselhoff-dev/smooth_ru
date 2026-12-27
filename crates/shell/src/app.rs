@@ -112,6 +112,9 @@ pub struct Flighting {
     pub dir: smooth_core::flight::Dir,
     pub started: Instant,
     pub dur: Duration,
+    /// The window that is flying, and whether it is hidden for the length of a restore.
+    pub hwnd: isize,
+    pub cloak: bool,
 }
 
 /// What must be written to disk.
@@ -831,6 +834,8 @@ impl App {
             Ev::Ending => {
                 self.screen_time();
                 self.save();
+                self.stop_window_flight();
+                wins::transitions_all(false);
                 os::chrome::release();
                 os::chrome::apps_theme(None);
             }
@@ -920,18 +925,34 @@ impl App {
             return;
         }
         // Where the window is now, or where it will stand when it is back.
-        let rect = if towards_icon { wins::frame(h).or_else(|| wins::rest_frame(h)) } else { wins::rest_frame(h).or_else(|| wins::frame(h)) };
+        let rect = if towards_icon { wins::frame(h).or_else(|| wins::min_frame(h)).or_else(|| wins::rest_frame(h)) } else { wins::rest_frame(h).or_else(|| wins::frame(h)) };
         let Some(rect) = rect else { return };
         if self.screens[n].cell(&self.st, &app).is_none() {
             return;
         }
-        // A still of the window, capped so a 4K window does not become a 60 MB layer. `rect` is
-        // already in physical pixels, as the capture limit is too.
-        let still = os::image::capture_window(h, rect.w.min(960.0) as i32, rect.h.min(640.0) as i32).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+        // One at a time: an older flight is finished and any window it hid is shown again first.
+        self.stop_window_flight();
         let dir = if towards_icon { smooth_core::flight::Dir::ToIcon } else { smooth_core::flight::Dir::FromIcon };
-        if self.screens[n].begin_window_flight(&self.st, &app, dir, still.as_ref(), rect, dur) {
-            self.flighting = Some(Flighting { app, monitor, dir, started: Instant::now(), dur });
+        // Minimising draws the live window by the window manager: no capture, nothing to get wrong.
+        // Restoring grows a sharp still of the restored window; if it cannot be captured, there is no
+        // flight and the window simply comes back, never a grey outline or a stretched blur.
+        let mut cloak = false;
+        let still = if towards_icon {
+            None
+        } else {
+            let shot = os::image::capture_window(h, rect.w.min(1280.0) as i32, rect.h.min(800.0) as i32).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+            let Some(_) = shot else { return };
+            // Hide the real window for the short flight; it appears where the growing picture lands.
+            wins::cloak(h, true);
+            cloak = true;
+            shot
+        };
+        let start = crate::overlay::FlightStart { id: &app, hwnd: h, dir, still: still.as_ref(), from: rect, dur };
+        if self.screens[n].begin_window_flight(&self.st, start) {
+            self.flighting = Some(Flighting { app, monitor, dir, started: Instant::now(), dur, hwnd: h, cloak });
             self.after(Tick::Flight, 16);
+        } else if cloak {
+            wins::cloak(h, false);
         }
     }
     fn minimize_started(&mut self, h: isize) {
@@ -972,7 +993,12 @@ impl App {
     }
     pub fn stop_window_flight(&mut self) {
         self.cancel(Tick::Flight);
-        self.flighting = None;
+        if let Some(f) = self.flighting.take() {
+            // A restoring window was hidden for the flight: it must always come back.
+            if f.cloak {
+                wins::cloak(f.hwnd, false);
+            }
+        }
         for s in &mut self.screens {
             s.end_window_flight();
         }
@@ -1435,7 +1461,11 @@ impl App {
         let c = &self.st.cfg;
         // `BarLayer::Floating` (the default): Smooth reserves nothing, a maximised window keeps the
         // whole monitor. `BarLayer::Reserved`: the earlier behaviour, an ordinary app bar.
-        wins::ANIMATE_MIN.store(c.general.minimize_anim == smooth_core::config::MinimizeAnim::Icon && !self.run.trial && !self.run.hands_off, Relaxed);
+        let animate = c.general.minimize_anim == smooth_core::config::MinimizeAnim::Icon && !self.run.trial && !self.run.hands_off;
+        wins::ANIMATE_MIN.store(animate, Relaxed);
+        // Our flight replaces the system's minimize/restore transition: the system must not play its
+        // own at the same time. It is let back as soon as the setting goes off or Smooth leaves.
+        wins::transitions_all(animate);
         let reserved = c.bar.layer == smooth_core::config::BarLayer::Reserved && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, reserved);
@@ -1515,6 +1545,12 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        // New windows get the system transition turned off too while Smooth animates minimizing.
+        if wins::ANIMATE_MIN.load(Relaxed) {
+            for w in &st.wins {
+                wins::transitions(w.hwnd, true);
+            }
+        }
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         if let Some(p) = &self.passing {
@@ -2394,6 +2430,8 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        self.stop_window_flight();
+        wins::transitions_all(false);
         audio::stop_listening();
         keys::stop();
         tray::stop();

@@ -214,12 +214,13 @@ impl Motion {
     pub fn bloom(&self) -> Duration {
         self.time(420.0)
     }
-    /// A picture on its way across the screen; not at all for those who like it calm.
+    /// A picture on its way into an icon, or out of it; not at all for those who like it calm.
+    /// Short like the system minimize it replaces: quick enough to feel direct, long enough to follow.
     pub fn flight(&self) -> Duration {
         if self.style == Style::Calm {
             Duration::ZERO
         } else {
-            self.time(560.0)
+            self.time(220.0)
         }
     }
     /// Hover and press feedback drawn by the app itself.
